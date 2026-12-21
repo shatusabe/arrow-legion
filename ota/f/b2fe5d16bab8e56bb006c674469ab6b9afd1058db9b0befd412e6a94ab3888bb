@@ -1,0 +1,585 @@
+/* Diorama de joyero de cada bioma: raíles de oro con gemas a los lados de la calzada, atrezzo agrupado
+   y portal del fondo. Todo redondeado y de sombreado suave (nada de facetas). Se funde en TRES
+   geometrías con color por vértice, una por acabado: esmalte (base), oro y gema (3 llamadas por bioma).
+   También sigue aquí el material de «plástico pintado» que usa el equipo de los soldados. */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { MEDIA_CALZADA } from './config.js';
+import { texBandas } from './texturas.js';
+import { geoCajaRedonda, geoCabujon, geoConoRedondo } from './joyero.js';
+
+/* Fachada de la boca. Las piezas nacen detrás (z = -62), tapadas por el fondo oscuro de la boca. */
+export const Z_PORTAL = -44;
+export const Z_CERCA = 12;                       /* la calzada empieza detrás de la cámara */
+export const BOCA_MEDIA = 4.0, BOCA_ALTO = 6.2;
+
+const X_BORDE = MEDIA_CALZADA + 0.75;            /* desde aquí hacia fuera se planta atrezzo */
+const X_RIEL = MEDIA_CALZADA + 0.24;             /* eje del raíl de oro */
+const PASO_GRUPO = 4.3, TRAMO = 2.4;
+const MADERA = 0x9A6A3C, LATON = 0xEFD772, CREMA = 0xFFF8E7;
+const ORO = 0xFFC53A, ORO_CLARO = 0xFFE08A;
+
+function ruido(n) { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }
+/* Media anchura de suelo que ve la cámara fija a la altura z (medida con su posición y su campo). */
+function anchoVisible(z) { return 0.274 * ((14.5 - z) * 0.916 + 4.6); }
+
+/* Material de juguete (equipo de los soldados): MeshToonMaterial de 4 bandas con brillo de canto. */
+export function crearMaterialJuguete() {
+  const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: texBandas() });
+  m.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>',
+      'float cantoLuz = 1.0 - clamp( dot( normalize( vViewPosition ), normal ), 0.0, 1.0 );\n'
+      + '\toutgoingLight += vec3( 1.0, 0.96, 0.88 ) * ( cantoLuz * cantoLuz * cantoLuz * 0.3 );\n'
+      + '\t#include <opaque_fragment>');
+  };
+  return m;
+}
+
+/* Junta geometrías simples de colores planos en una sola. En las piezas, `y` es la base.
+   La obra raíz lleva dos obras hijas, `oro` y `gema`, para lo que va en esos acabados (se unen aparte). */
+export class Obra {
+  constructor(padre = null) {
+    this.geos = []; this._oz = 0; this.padre = padre;
+    this.sombra = 0x5FA83C;
+    this.joyas = [0x33D6FF, 0xFF4FA8, 0xFFD23A];
+    this.oro = padre ? null : new Obra(this);
+    this.gema = padre ? null : new Obra(this);
+  }
+  get oz() { return this.padre ? this.padre.oz : this._oz; }
+  set oz(v) { this._oz = v; }
+  pon(geo, color, x, y, z, rx = 0, ry = 0, rz = 0) {
+    if (rx) geo.rotateX(rx);
+    if (ry) geo.rotateY(ry);
+    if (rz) geo.rotateZ(rz);
+    geo.translate(x, y, z + this.oz);
+    const c = new THREE.Color(color), n = geo.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+    geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    this.geos.push(geo);
+  }
+  unir() {
+    if (!this.geos.length) return null;
+    const mixto = this.geos.some(g => !g.index);
+    const lista = mixto ? this.geos.map(g => (g.index ? g.toNonIndexed() : g)) : this.geos;
+    const g = mergeGeometries(lista, false);
+    for (const x of lista) x.dispose();
+    if (mixto) for (const x of this.geos) x.dispose();
+    this.geos = [];
+    return g;
+  }
+  joyaN(k) { return this.joyas[((k % this.joyas.length) + this.joyas.length) % this.joyas.length]; }
+
+  /* --- piezas básicas (todas de cantos redondos y sombreado suave) --- */
+  caja(w, h, d, color, x, y, z, ry = 0) {
+    this.pon(geoCajaRedonda(w, h, d, Math.min(0.45, Math.min(w, h, d) * 0.3)), color, x, y + h / 2, z, 0, ry, 0);
+  }
+  cil(rArriba, rAbajo, h, color, x, y, z, seg = 8, abierto = false) {
+    seg = Math.max(seg, rArriba + rAbajo < 0.3 ? 5 : 8);
+    this.pon(new THREE.CylinderGeometry(rArriba, rAbajo, h, seg, 1, abierto), color, x, y + h / 2, z);
+  }
+  cono(r, h, color, x, y, z, seg = 8, rz = 0, ry = 0) {
+    this.pon(geoConoRedondo(r, h, r > 1.2 ? 10 : 8), color, x, y + h / 2, z, 0, ry, rz);
+  }
+  /* y = centro; sy aplasta o estira la bola. */
+  bola(r, color, x, y, z, sy = 1, seg = 8, an = 6) {
+    if (r >= 0.25) { seg = Math.max(seg, 8); an = Math.max(an, 5); } else { seg = Math.max(seg, 5); an = Math.max(an, 3); }
+    const g = new THREE.SphereGeometry(r, seg, an);
+    if (sy !== 1) g.scale(1, sy, 1);
+    this.pon(g, color, x, y, z);
+  }
+  disco(r, color, x, y, z, seg = 12) { this.pon(new THREE.CircleGeometry(r, Math.max(seg, 12)).rotateX(-Math.PI / 2), color, x, y, z); }
+  /* Sombra de mancha pintada en el suelo, del tono oscuro del bioma. */
+  mancha(x, z, r) { this.disco(r, this.sombra, x, 0.015, z); }
+
+  /* --- atrezzo de joyero --- */
+  arbol(x, z, s, c1, c2, tronco = MADERA) {
+    this.mancha(x, z, 0.95 * s);
+    this.cil(0.15 * s, 0.22 * s, 1.0 * s, tronco, x, 0, z, 8, true);
+    this.bola(0.9 * s, c1, x, 1.65 * s, z, 0.95);
+    this.bola(0.55 * s, c2, x + 0.5 * s, 1.2 * s, z + 0.35 * s, 1, 8, 5);
+    this.gema.bola(0.16 * s, this.joyaN(0), x - 0.42 * s, 1.5 * s, z + 0.72 * s);          /* fruto de cristal */
+  }
+  pino(x, z, s, c1, c2, tronco = MADERA) {
+    this.mancha(x, z, 0.8 * s);
+    this.cil(0.14 * s, 0.18 * s, 0.6 * s, tronco, x, 0, z, 6, true);
+    this.cono(0.85 * s, 1.1 * s, c1, x, 0.5 * s, z);
+    this.cono(0.65 * s, 1.0 * s, c2, x, 1.2 * s, z);
+    this.cono(0.42 * s, 0.9 * s, c1, x, 1.85 * s, z);
+    this.gema.bola(0.13 * s, this.joyaN(1), x, 2.78 * s, z);                                /* gota en la punta */
+  }
+  arbusto(x, z, s, c) { this.mancha(x, z, 0.7 * s); this.bola(0.6 * s, c, x, 0.35 * s, z, 0.75, 8, 5); }
+  /* Roca pulida con una veta: una gema engastada y una pepita de oro. */
+  roca(x, z, s, c1, c2) {
+    this.mancha(x, z, 0.85 * s);
+    this.bola(0.65 * s, c1, x, 0.38 * s, z, 0.72, 8, 5);
+    this.bola(0.4 * s, c2, x + 0.55 * s, 0.25 * s, z + 0.25 * s, 0.8, 8, 5);
+    this.gema.bola(0.17 * s, this.joyaN(0), x + 0.12 * s, 0.68 * s, z + 0.34 * s, 0.8);
+    this.oro.bola(0.1 * s, ORO, x - 0.3 * s, 0.58 * s, z + 0.36 * s, 0.8);
+  }
+  /* Flor de cristal: tallo y un cabujón de color. */
+  flor(x, z, color, s = 1) {
+    this.cil(0.035, 0.035, 0.42 * s, 0x3FA65A, x, 0, z, 5, true);
+    this.gema.pon(geoCabujon(0.19 * s, 0.75, 6, 3), color, x, 0.4 * s, z);
+  }
+  /* Seta con sombrero de gominola de cristal. */
+  seta(x, z, s, color) {
+    this.cil(0.11 * s, 0.15 * s, 0.36 * s, CREMA, x, 0, z, 6, true);
+    this.gema.pon(geoCabujon(0.4 * s, 0.85, 8, 3), color, x, 0.33 * s, z);
+    this.bola(0.07 * s, CREMA, x + 0.2 * s, 0.58 * s, z + 0.14 * s);
+    this.bola(0.07 * s, CREMA, x - 0.22 * s, 0.55 * s, z + 0.1 * s);
+  }
+  /* Valla paralela a la calzada: de z0 hacia el fondo. Postes redondos con perla. */
+  valla(x, z0, largo, color) {
+    const n = Math.max(2, Math.round(largo / 1.1) + 1);
+    for (let i = 0; i < n; i++) {
+      const z = z0 - i * largo / (n - 1);
+      this.cil(0.08, 0.09, 0.62, color, x, 0, z, 6, true);
+      this.bola(0.12, color, x, 0.66, z);
+    }
+    for (const y of [0.24, 0.46]) {
+      this.pon(new THREE.CylinderGeometry(0.04, 0.04, largo, 6, 1, true).rotateX(Math.PI / 2), color, x, y, z0 - largo / 2);
+    }
+  }
+  /* Cuerda de colgantes entre dos postes, perpendicular a la calzada: gotas de gema en vez de banderines. */
+  banderines(x0, x1, z, colores, alto = 1.9) {
+    for (const x of [x0, x1]) {
+      this.cil(0.06, 0.07, alto, MADERA, x, 0, z, 6, true);
+      this.oro.bola(0.11, ORO, x, alto, z);
+    }
+    const dx = x1 - x0, n = Math.max(2, Math.floor(Math.abs(dx) / 0.55));
+    this.pon(new THREE.CylinderGeometry(0.02, 0.02, Math.abs(dx), 5, 1, true), CREMA, (x0 + x1) / 2, alto - 0.14, z, 0, 0, Math.PI / 2);
+    for (let i = 0; i < n; i++) {
+      this.gema.bola(0.16, colores[i % colores.length], x0 + dx * (i + 0.5) / n, alto - 0.37, z + 0.02, 1.4);
+    }
+  }
+  cactus(x, z, s, c = 0x3FB56A) {
+    this.mancha(x, z, 0.5 * s);
+    this.cil(0.26 * s, 0.3 * s, 1.2 * s, c, x, 0, z, 8, true);
+    this.bola(0.26 * s, c, x, 1.2 * s, z, 1, 8, 5);
+    this.bola(0.17 * s, c, x + 0.42 * s, 0.85 * s, z, 1.9, 6, 4);
+    this.bola(0.15 * s, c, x - 0.4 * s, 0.6 * s, z, 1.7, 6, 4);
+    this.gema.bola(0.11 * s, 0xFF6FA5, x, 1.48 * s, z);
+  }
+  lapida(x, z, s, c1, c2) {
+    this.caja(0.8 * s, 0.14 * s, 0.4 * s, c2, x, 0, z);
+    this.caja(0.6 * s, 0.6 * s, 0.2 * s, c1, x, 0.14 * s, z);
+    this.pon(new THREE.CylinderGeometry(0.3 * s, 0.3 * s, 0.2 * s, 10).rotateX(Math.PI / 2), c1, x, 0.74 * s, z);
+    this.gema.pon(geoCabujon(0.1 * s, 0.6, 6, 3).rotateX(Math.PI / 2), this.joyaN(0), x, 0.62 * s, z + 0.1 * s);
+  }
+  farol(x, z, luz) {
+    this.mancha(x, z, 0.4);
+    this.cil(0.07, 0.09, 1.5, 0x3B3560, x, 0, z, 6, true);
+    this.gema.bola(0.26, luz, x, 1.65, z, 1, 8, 5);
+    this.oro.cono(0.3, 0.25, ORO, x, 1.85, z);
+  }
+  arbolSeco(x, z, s, c) {
+    this.mancha(x, z, 0.5 * s);
+    this.cil(0.1 * s, 0.2 * s, 1.6 * s, c, x, 0, z, 6, true);
+    this.pon(new THREE.CylinderGeometry(0.04 * s, 0.09 * s, 0.9 * s, 5, 1, true), c, x + 0.32 * s, 1.5 * s, z, 0, 0, -0.8);
+    this.pon(new THREE.CylinderGeometry(0.04 * s, 0.08 * s, 0.7 * s, 5, 1, true), c, x - 0.26 * s, 1.15 * s, z, 0, 0, 0.9);
+    this.gema.bola(0.1 * s, this.joyaN(1), x + 0.66 * s, 1.84 * s, z);
+  }
+  /* Colmillo de obsidiana pulida con una veta de rubí. */
+  pincho(x, z, s, c, incl = 0) {
+    this.mancha(x, z, 0.5 * s);
+    this.cono(0.45 * s, 2.0 * s, c, x, 0, z, 8, incl);
+    this.gema.bola(0.13 * s, this.joyaN(0), x + 0.08 * s, 0.6 * s, z + 0.3 * s, 1.3);
+  }
+  lava(x, z, r) {
+    this.disco(r * 1.2, 0x3A1A2A, x, 0.015, z);
+    this.disco(r, 0xFF5A1E, x, 0.03, z);
+    this.disco(r * 0.5, 0xFFC83A, x, 0.045, z);
+  }
+  brasero(x, z) {
+    this.mancha(x, z, 0.6);
+    this.cil(0.22, 0.32, 0.8, 0x4A2032, x, 0, z, 8);
+    this.oro.cil(0.45, 0.25, 0.22, ORO, x, 0.8, z, 10);
+    this.gema.bola(0.3, 0xFFB000, x, 1.12, z, 1.3, 8, 5);
+    this.gema.bola(0.16, 0xFFF3C4, x, 1.36, z, 1.3);
+  }
+  estandarte(x, z, color, s = 1) {
+    this.mancha(x, z, 0.35);
+    this.cil(0.06, 0.07, 2.4 * s, 0x8A5A2E, x, 0, z, 6, true);
+    this.oro.pon(new THREE.CapsuleGeometry(0.045, 0.74 * s, 3, 6), ORO, x, 2.23 * s, z, 0, 0, Math.PI / 2);
+    this.caja(0.7 * s, 1.0 * s, 0.08, color, x, 1.18 * s, z + 0.06);
+    this.gema.pon(geoCabujon(0.14 * s, 0.6, 6, 3).rotateX(Math.PI / 2), this.joyaN(1), x, 1.7 * s, z + 0.1);
+    this.oro.bola(0.11, ORO, x, 2.45 * s, z);
+  }
+  tocon(x, z, s) {
+    this.mancha(x, z, 0.6 * s);
+    this.cil(0.38 * s, 0.46 * s, 0.4 * s, 0x8A5A2E, x, 0, z, 10, true);
+    this.disco(0.38 * s, 0xE2B777, x, 0.4 * s, z);
+  }
+}
+
+/* ---------- Grupos de atrezzo por bioma ----------
+   c = {o, z, a, k, X(d)}: z del grupo, a = metros a la vista desde el bordillo hacia fuera, k = turno
+   (elige el grupo), X(d) = coordenada x a d metros del bordillo por el lado que toca. */
+const FLORES = [0xFF6FA5, 0xFFFFFF, 0xFFB000, 0x8C5BFF];
+
+function grupoPradera(c) {
+  const { o, z, a, k } = c;
+  switch (k % 4) {
+    case 0: /* arboleda con flores de cristal al pie */
+      o.arbol(c.X(1.5), z, 1.15, 0x58C445, 0x7ADB52);
+      if (a > 3.4) o.arbol(c.X(3.6), z - 1.3, 0.9, 0x46B043, 0x58C445);
+      for (let i = 0; i < 3; i++) o.flor(c.X(0.25 + i * 0.45), z + 1.1 - i * 0.35, FLORES[(k + i) % 4]);
+      break;
+    case 1: /* valla con macizo de flores */
+      o.valla(c.X(0.15), z + 1.6, 3.2, CREMA);
+      for (let i = 0; i < 4; i++) o.flor(c.X(0.7 + (i % 2) * 0.4), z + 1.3 - i * 0.8, FLORES[i % 4]);
+      if (a > 2.2) o.arbusto(c.X(2.0), z - 0.3, 0.9, 0x58C445);
+      break;
+    case 2: /* rocas con veta y setas */
+      o.roca(c.X(0.9), z, 0.9, 0xC9C2B4, 0xE4DED0);
+      o.seta(c.X(0.3), z + 1.0, 1, 0xF03A2E);
+      o.seta(c.X(1.7), z + 0.9, 0.75, 0xFF6FA5);
+      if (a > 3) o.arbol(c.X(3.0), z - 0.8, 1.0, 0x46B043, 0x7ADB52);
+      break;
+    default: /* colgantes del campamento */
+      o.banderines(c.X(0.3), c.X(Math.min(3.2, Math.max(1.4, a))), z, [0x14BFC0, 0xFFFFFF, 0xFFB000]);
+      o.flor(c.X(0.8), z + 0.9, FLORES[k % 4]);
+      o.flor(c.X(1.3), z + 1.2, FLORES[(k + 1) % 4]);
+      if (a > 2.5) o.arbusto(c.X(2.2), z + 1.0, 0.8, 0x7ADB52);
+  }
+}
+function fondoPradera(o, x, z, i) {
+  if (i % 3 === 2) { o.arbusto(x, z, 1.2, 0x58C445); o.roca(x + 1.2, z + 0.6, 0.9, 0xC9C2B4, 0xE4DED0); }
+  else o.arbol(x, z, 1.2 + (i % 2) * 0.35, i % 2 ? 0x46B043 : 0x58C445, 0x7ADB52);
+}
+
+function grupoBosque(c) {
+  const { o, z, a, k } = c;
+  switch (k % 4) {
+    case 0: /* árbol gordo con seta al pie */
+      o.arbol(c.X(1.6), z, 1.3, 0x2F9E4F, 0x4DC264, 0x7A5230);
+      o.seta(c.X(0.4), z + 1.0, 1, 0xF03A2E);
+      if (a > 3) o.pino(c.X(3.4), z - 1.0, 1.3, 0x2A8A48, 0x3FA65A);
+      break;
+    case 1: /* trío de pinos */
+      o.pino(c.X(0.9), z + 0.8, 1.2, 0x2A8A48, 0x3FA65A);
+      if (a > 1.8) o.pino(c.X(2.2), z - 0.6, 1.5, 0x2F9E4F, 0x4DC264);
+      o.pino(c.X(0.8), z - 1.6, 0.9, 0x3FA65A, 0x4DC264);
+      break;
+    case 2: /* tocón rodeado de setas */
+      o.tocon(c.X(0.9), z, 1);
+      o.seta(c.X(0.25), z + 0.8, 0.9, 0xF03A2E);
+      o.seta(c.X(1.6), z + 0.7, 1.1, 0xFFB000);
+      o.seta(c.X(0.5), z - 0.9, 0.7, 0xF03A2E);
+      if (a > 2.6) o.arbusto(c.X(2.6), z - 0.4, 1.1, 0x2F9E4F);
+      break;
+    default: /* matorral con flores */
+      o.arbusto(c.X(0.8), z, 0.9, 0x4DC264);
+      o.arbusto(c.X(1.7), z - 0.9, 0.7, 0x2F9E4F);
+      for (let i = 0; i < 3; i++) o.flor(c.X(0.3 + i * 0.5), z + 1.0 + (i % 2) * 0.3, i % 2 ? 0xFFFFFF : 0x7FB8FF);
+      if (a > 3) o.pino(c.X(3.2), z, 1.4, 0x2A8A48, 0x3FA65A);
+  }
+}
+function fondoBosque(o, x, z, i) {
+  if (i % 3 === 1) o.arbol(x, z, 1.5, 0x2F9E4F, 0x4DC264, 0x7A5230);
+  else o.pino(x, z, 1.6 + (i % 2) * 0.5, 0x2A8A48, 0x3FA65A);
+}
+
+function grupoDesierto(c) {
+  const { o, z, a, k } = c;
+  switch (k % 4) {
+    case 0: /* cactus con roca */
+      o.cactus(c.X(0.9), z, 1.2);
+      if (a > 1.8) o.roca(c.X(2.3), z - 0.5, 1.0, 0xE0A566, 0xF2C98A);
+      break;
+    case 1: /* rocas gordas y matojo seco */
+      o.roca(c.X(1.6), z, 1.6, 0xD99A5B, 0xF2C98A);
+      o.roca(c.X(0.5), z + 1.2, 0.7, 0xE0A566, 0xF2C98A);
+      o.arbusto(c.X(0.6), z - 1.1, 0.6, 0xD9B34A);
+      break;
+    case 2: /* pareja de cactus */
+      o.cactus(c.X(0.7), z + 0.5, 1.0);
+      o.cactus(c.X(1.7), z - 0.6, 0.7, 0x55C47C);
+      o.arbusto(c.X(0.4), z - 1.2, 0.5, 0xD9B34A);
+      break;
+    default: /* parada de caravana: colgantes y vasijas */
+      o.banderines(c.X(0.3), c.X(Math.min(3.0, Math.max(1.4, a))), z, [0xFFB000, 0x19D3D6, 0xF03A2E]);
+      o.bola(0.32, 0xC96A3A, c.X(0.8), 0.36, z + 0.8, 1.2, 8, 5);
+      o.bola(0.22, 0xE08A4E, c.X(1.4), 0.25, z + 1.0, 1.2, 6, 4);
+      o.oro.bola(0.12, ORO, c.X(0.8), 0.78, z + 0.8, 0.6);
+      if (a > 2.6) o.roca(c.X(2.6), z + 1.0, 0.9, 0xE0A566, 0xF2C98A);
+  }
+}
+function fondoDesierto(o, x, z, i) {
+  if (i % 3 === 1) o.cactus(x, z, 1.6);
+  else o.roca(x, z, 2.2 + (i % 2) * 0.8, 0xD99A5B, 0xE8B878);
+}
+
+function grupoCripta(c) {
+  const { o, z, a, k } = c;
+  switch (k % 4) {
+    case 0: /* hilera de lápidas */
+      o.lapida(c.X(0.6), z + 0.3, 1, 0xB9BAD6, 0x8485A8);
+      o.lapida(c.X(1.5), z - 0.2, 1.2, 0xC9CAE6, 0x8485A8);
+      if (a > 2) o.lapida(c.X(2.4), z + 0.2, 0.9, 0xB9BAD6, 0x8485A8);
+      o.seta(c.X(0.3), z - 0.9, 0.7, 0x8C5BFF);
+      break;
+    case 1: /* farol y árbol seco */
+      o.farol(c.X(0.35), z, 0xB38CFF);
+      if (a > 1.4) o.arbolSeco(c.X(1.8), z - 0.6, 1.4, 0x3B3560);
+      break;
+    case 2: /* verja con lápida y setas */
+      o.valla(c.X(0.15), z + 1.6, 3.2, 0x4A4C78);
+      o.lapida(c.X(1.2), z, 1.1, 0xB9BAD6, 0x8485A8);
+      o.seta(c.X(0.8), z + 1.0, 0.8, 0x8C5BFF);
+      o.seta(c.X(1.0), z - 1.0, 0.6, 0xB38CFF);
+      break;
+    default: /* rocas con farol */
+      o.roca(c.X(1.0), z, 1.0, 0x7A7FA8, 0x9C9DBC);
+      o.farol(c.X(0.3), z + 1.2, 0xFFB000);
+      if (a > 2.4) o.lapida(c.X(2.4), z - 0.6, 1.0, 0xC9CAE6, 0x8485A8);
+  }
+}
+function fondoCripta(o, x, z, i) {
+  if (i % 3 === 0) o.arbolSeco(x, z, 1.8, 0x3B3560);
+  else if (i % 3 === 1) { o.lapida(x, z, 1.5, 0xB9BAD6, 0x8485A8); o.lapida(x + 1.3, z + 0.4, 1.2, 0xC9CAE6, 0x8485A8); }
+  else o.roca(x, z, 1.6, 0x7A7FA8, 0x9C9DBC);
+}
+
+function grupoTrono(c) {
+  const { o, z, a, k } = c, l = c.lado;
+  switch (k % 4) {
+    case 0: /* colmillos de obsidiana */
+      o.pincho(c.X(0.8), z, 1.2, 0x3A1A2A, l * 0.12);
+      o.pincho(c.X(1.6), z - 0.7, 0.8, 0x5A2A3E);
+      if (a > 2) o.pincho(c.X(2.4), z + 0.3, 1.5, 0x4A2032, -l * 0.1);
+      break;
+    case 1: /* brasero y estandarte */
+      o.brasero(c.X(0.5), z);
+      if (a > 1.6) o.estandarte(c.X(1.9), z - 0.5, 0xF03A2E);
+      break;
+    case 2: /* charco de lava entre rocas */
+      o.lava(c.X(1.5), z, 1.0);
+      o.roca(c.X(0.4), z + 0.9, 0.7, 0x4A2032, 0x6A3248);
+      o.roca(c.X(2.4), z - 0.9, 0.9, 0x4A2032, 0x6A3248);
+      o.pincho(c.X(0.5), z - 1.0, 0.7, 0x3A1A2A);
+      break;
+    default: /* pareja de estandartes */
+      o.estandarte(c.X(0.5), z + 0.6, 0xF03A2E);
+      o.estandarte(c.X(1.6), z - 0.5, 0xB3262E, 1.2);
+      if (a > 3) o.brasero(c.X(3.0), z + 0.4);
+  }
+}
+function fondoTrono(o, x, z, i) {
+  if (i % 3 === 1) o.lava(x, z, 1.3);
+  else o.pincho(x, z, 2.0 + (i % 2), i % 2 ? 0x4A2032 : 0x3A1A2A, (i % 2 ? 0.1 : -0.08));
+}
+
+/* Marco de joyero de la boca: pilares y dintel de oro redondo, gran cabujón de clave y gemas engastadas.
+   Coordenadas locales del portal (la fachada está en z = 0 y el hueco va de x = −4 a 4). */
+function marcoPortal(o, pilares = true) {
+  const xp = BOCA_MEDIA + 0.3, z = 0.35;
+  if (pilares) {
+    for (const l of [-1, 1]) {
+      o.oro.cil(0.3, 0.36, BOCA_ALTO, ORO, l * xp, 0, z, 10, true);
+      o.oro.bola(0.5, ORO_CLARO, l * xp, BOCA_ALTO + 0.15, z, 1, 10, 6);
+      o.gema.bola(0.36, o.joyaN(0), l * xp, BOCA_ALTO + 0.85, z, 1.15, 10, 6);
+      for (let k = 0; k < 3; k++) {
+        o.gema.pon(geoCabujon(0.25, 0.6, 8, 3).rotateX(Math.PI / 2), o.joyaN(k + 1), l * xp, 1.3 + k * 1.6, z + 0.27);
+      }
+    }
+  }
+  o.oro.pon(new THREE.CapsuleGeometry(0.3, BOCA_MEDIA * 2 + 0.6, 4, 10).rotateZ(Math.PI / 2), ORO, 0, BOCA_ALTO + 0.1, z);
+  o.oro.pon(new THREE.TorusGeometry(0.8, 0.15, 6, 16), ORO_CLARO, 0, BOCA_ALTO + 0.25, z + 0.2);
+  o.gema.pon(geoCabujon(0.74, 0.55, 12, 4).rotateX(Math.PI / 2), o.joyaN(0), 0, BOCA_ALTO + 0.25, z + 0.2);
+  for (const l of [-1, 1]) {
+    o.gema.pon(geoCabujon(0.32, 0.6, 8, 3).rotateX(Math.PI / 2), o.joyaN(1), l * 2.1, BOCA_ALTO + 0.1, z + 0.27);
+  }
+}
+
+/* ---------- Portales ---------- */
+const PORTALES = {
+  /* Pradera: portón de empalizada con dos torres de vigía. */
+  pradera: {
+    boca: ['#1E120A', '#8A5226'],
+    obra(o) {
+      for (const l of [-1, 1]) {
+        for (let k = 0; k < 17; k++) {
+          const x = l * (7.0 + k * 1.1), h = 5.2 + ruido(k * 3 + l) * 1.4;
+          o.cil(0.56, 0.56, h, k % 2 ? 0xC98B4E : 0xB57A3C, x, 0, -1.2, 8, true);
+          o.bola(0.56, 0xE2B777, x, h, -1.2, 0.8, 8, 5);
+        }
+        o.caja(2.4, 8.6, 2.6, 0xD9A05A, l * 5.2, 0, -1.3);
+        o.caja(2.9, 0.5, 3.1, 0x9A6A3C, l * 5.2, 8.6, -1.3);
+        o.cono(2.3, 2.4, 0xF03A2E, l * 5.2, 9.1, -1.3);
+        o.oro.bola(0.38, ORO, l * 5.2, 11.6, -1.3, 1, 8, 5);
+        o.caja(1.0, 1.7, 0.16, 0xF03A2E, l * 5.2, 5.4, 0.08);
+        o.gema.pon(geoCabujon(0.3, 0.6, 8, 3).rotateX(Math.PI / 2), o.joyaN(2), l * 5.2, 6.3, 0.17);
+      }
+      o.caja(8.4, 1.2, 1.8, 0x9A6A3C, 0, BOCA_ALTO, -1.3);
+      o.oro.caja(8.8, 0.3, 2.1, ORO, 0, BOCA_ALTO + 1.2, -1.3);
+      for (let i = -2; i <= 2; i++) o.gema.bola(0.36, i % 2 ? 0xFFD23A : 0xF03A2E, i * 1.5, BOCA_ALTO - 0.6, -0.3, 1.4, 8, 5);
+      marcoPortal(o);
+    },
+  },
+  /* Bosque: tocón hueco gigante bajo un dosel de copas. */
+  bosque: {
+    boca: ['#07160E', '#2F8A52'],
+    obra(o) {
+      for (const l of [-1, 1]) {
+        o.cil(3.0, 3.8, 11, 0x7A5230, l * 7.8, 0, -2.2, 12);
+        o.cono(1.3, 3.0, 0x6B4A2E, l * 5.0, 0, 0.9, 8, l * 0.5);
+        for (let k = 0; k < 6; k++) {
+          const x = l * (13.2 + k * 2.2), z = -1.5 - ruido(k + l * 5) * 2, h = 6.5 + ruido(k * 7 + l) * 2.5;
+          o.cil(0.45, 0.55, 2.4, 0x7A5230, x, 0, z, 8, true);
+          o.cono(2.2, h, k % 2 ? 0x2F9E4F : 0x3FB55A, x, 2.0, z);
+        }
+        o.bola(4.0, 0x3FB55A, l * 6.2, 12.2, -2.6, 1, 10, 7);
+        o.bola(3.6, 0x2F9E4F, l * 11, 10.6, -2.2, 1, 10, 7);
+        o.bola(3.2, 0x4DC264, l * 3.0, 14.0, -4.0, 1, 10, 7);
+        o.seta(l * 5.2, 1.6, 2.2, 0xF03A2E);
+      }
+      o.pon(new THREE.CylinderGeometry(1.8, 1.8, 13, 12), 0x6B4A2E, 0, BOCA_ALTO + 1.7, -2.2, 0, 0, Math.PI / 2);
+      o.bola(4.2, 0x2F9E4F, 0, 12.6, -3.2, 1, 10, 7);
+      for (let i = -3; i <= 3; i++) o.gema.bola(0.3, o.joyaN(i + 3), i * 1.2, BOCA_ALTO - 0.6 - ruido(i) * 0.5, -0.6, 1.6, 8, 5);
+      marcoPortal(o);
+    },
+  },
+  /* Desierto: arco de arenisca entre dos mesas. */
+  desierto: {
+    boca: ['#2A1408', '#B5622B'],
+    obra(o) {
+      for (const l of [-1, 1]) {
+        o.caja(3.2, 2.6, 3.4, 0xD08A4A, l * 5.65, 0, -1.7, 0.06 * l);
+        o.caja(7, 7.5, 5, 0xD08A4A, l * 12.2, 0, -3, 0.2 * l);
+        o.caja(5.6, 1.2, 4.2, 0xF2C98A, l * 12.2, 7.5, -3, 0.2 * l);
+        o.caja(6, 5, 4, 0xE0A566, l * 18.5, 0, -2, -0.3 * l);
+        o.caja(4.6, 0.9, 3.2, 0xF2C98A, l * 18.5, 5, -2, -0.3 * l);
+        o.bola(1.3, 0xE0A566, l * 8.6, 0.7, 0.8, 0.8, 8, 5);
+        o.cactus(l * 9.6, 1.6, 2.0);
+      }
+      o.pon(new THREE.TorusGeometry(5.5, 1.5, 8, 16, Math.PI), 0xEBB070, 0, 2.4, -1.7);
+      o.bola(1.5, 0xE0A566, 0.6, 9.6, -1.7, 0.7, 8, 5);
+      o.gema.bola(0.5, o.joyaN(1), 0.6, 10.5, -1.4, 0.8, 8, 5);
+      marcoPortal(o);
+    },
+  },
+  /* Cripta: pórtico de mausoleo con columnas y frontón redondo. */
+  cripta: {
+    boca: ['#0D0826', '#6C48E0'],
+    obra(o) {
+      for (const l of [-1, 1]) {
+        o.caja(8, 9.4, 3, 0x5D5F86, l * 8.0, 0, -1.7);
+        for (const x of [4.75, 8.3]) {
+          o.cil(0.55, 0.65, 6.6, 0xC9CAE6, l * x, 0, 0.3, 10, true);
+          o.oro.caja(1.5, 0.5, 1.5, ORO, l * x, 6.6, 0.3);
+          o.gema.bola(0.48, 0xB38CFF, l * x, 7.55, 0.3, 1, 10, 6);
+        }
+        for (let k = 0; k < 4; k++) {
+          const x = l * (14 + k * 2.6), h = 3.6 + ruido(k * 5 + l) * 2.4, z = -1 - ruido(k + l * 3) * 1.5;
+          o.caja(1.3, h, 1.0, 0x6A6F96, x, 0, z);
+          o.cono(0.92, 1.2, 0x8485A8, x, h, z);
+        }
+      }
+      o.caja(17.6, 1.9, 3.6, 0x8485A8, 0, BOCA_ALTO, -1.3);
+      o.oro.caja(18, 0.35, 3.9, ORO, 0, BOCA_ALTO + 1.9, -1.3);
+      o.pon(new THREE.SphereGeometry(1, 14, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(9.4, 3.0, 1.7), 0x6A6F96, 0, BOCA_ALTO + 2.25, -1.3);
+      o.gema.bola(0.85, 0x8C5BFF, 0, BOCA_ALTO + 3.7, 0.4, 1, 10, 6);
+      marcoPortal(o, false);
+    },
+  },
+  /* Trono: grieta ardiente entre colmillos de obsidiana. */
+  trono: {
+    boca: ['#2A0408', '#FF5A1E'],
+    obra(o) {
+      for (const l of [-1, 1]) {
+        o.cono(2.6, 13, 0x3A1A2A, l * 6.8, 0, -1.6, 8, l * 0.12);
+        o.cono(1.8, 9, 0x4A2032, l * 9.8, 0, -1.0, 8, -l * 0.1);
+        o.cono(2.2, 11, 0x3A1A2A, l * 12.6, 0, -2.5, 8, l * 0.05);
+        o.cono(1.5, 6.5, 0x5A2A3E, l * 15.6, 0, -1.0);
+        o.cono(1.9, 8.5, 0x3A1A2A, l * 18.6, 0, -2.0);
+        o.caja(16, 3.2, 2.5, 0x2E1420, l * 12.6, 0, -2.4);
+        o.oro.cil(0.5, 0.35, 1.4, ORO, l * 5.4, 0, 1.6, 10);
+        o.gema.bola(0.55, 0xFFB000, l * 5.4, 1.75, 1.6, 1.3, 8, 5);
+        o.gema.bola(0.28, 0xFFF3C4, l * 5.4, 2.2, 1.6, 1.3, 8, 5);
+      }
+      o.caja(9.8, 1.5, 2.4, 0x4A2032, 0, BOCA_ALTO, -1.5);
+      for (let i = -2; i <= 2; i++) o.cono(0.6, 2 + (2 - Math.abs(i)) * 0.7, 0x3A1A2A, i * 1.9, BOCA_ALTO + 1.5, -1.5);
+      for (let i = -3; i <= 3; i++) o.oro.cono(0.38, 1.1, ORO, i * 1.2, BOCA_ALTO - 1.1, -0.5, 8, Math.PI);
+      marcoPortal(o);
+    },
+  },
+};
+
+/* Arte de cada bioma: color alto del cielo, tono de las manchas de sombra, esmalte del bordillo, dibujo
+   del suelo, sus grupos, las gemas que lo adornan y el cristal de la calzada (cara, canto, junta dorada). */
+const ARTE = {
+  pradera:  { cieloAlto: 0x4FB4F0, sombra: 0x5FA83C, bordillo: [0xFFF8E7, 0x14BFC0], motivo: 'pradera',  grupo: grupoPradera,  fondo: fondoPradera,
+              joyas: [0x33D6FF, 0xFF4FA8, 0xFFD23A], cristal: ['#C2E2F6', '#8DB4EA', '#C9A23A'] },
+  bosque:   { cieloAlto: 0x3FB59A, sombra: 0x347F42, bordillo: [0xEFD772, 0x2FA84F], motivo: 'bosque',   grupo: grupoBosque,   fondo: fondoBosque,
+              joyas: [0x2FE08A, 0xFFD23A, 0x7CFF6B], cristal: ['#C0ECD8', '#7FCFB0', '#B8922E'] },
+  desierto: { cieloAlto: 0xFFB45C, sombra: 0xC79A5E, bordillo: [0xFFF8E7, 0xFFB000], motivo: 'desierto', grupo: grupoDesierto, fondo: fondoDesierto,
+              joyas: [0xFFB000, 0x19D3D6, 0xFF6A3A], cristal: ['#F5E4C0', '#E6C68A', '#C9962E'] },
+  cripta:   { cieloAlto: 0x3A2F7A, sombra: 0x484C72, bordillo: [0xEFD772, 0x8C5BFF], motivo: 'cripta',   grupo: grupoCripta,   fondo: fondoCripta,
+              joyas: [0xB58CFF, 0x6FD8FF, 0xE8E0FF], cristal: ['#CDC9F0', '#9C97DA', '#C9A23A'] },
+  trono:    { cieloAlto: 0x6E1F4A, sombra: 0x5E2A42, bordillo: [0xF03A2E, 0xEFD772], motivo: 'trono',    grupo: grupoTrono,    fondo: fondoTrono,
+              joyas: [0xFF2A4A, 0xFFB000, 0xFF6FA5], cristal: ['#F4D0C6', '#E0A090', '#C9962E'] },
+};
+
+export function arteBioma(nombre) { return ARTE[nombre] || ARTE.pradera; }
+export function bocaPortal(nombre) { return (PORTALES[nombre] || PORTALES.pradera).boca; }
+
+/* Dónde va cada gema del raíl. */
+function gemasBordillo() {
+  const l = [];
+  for (let k = 0, z = 7; z > Z_PORTAL + 1; k++, z -= TRAMO) {
+    for (const lado of [-1, 1]) l.push({ x: lado * X_RIEL, z, k: k + (lado > 0 ? 1 : 0) });
+  }
+  return l;
+}
+
+/* Puntos donde la vista hace titilar un destello: [x, y, z, tamaño]. Gemas del raíl y joyas del portal. */
+export function puntosBrillo() {
+  const l = gemasBordillo().map(p => [p.x, 0.5, p.z, 1]);
+  l.push([0, BOCA_ALTO + 0.3, Z_PORTAL + 1.0, 3.2]);
+  for (const s of [-1, 1]) l.push([s * (BOCA_MEDIA + 0.3), BOCA_ALTO + 0.9, Z_PORTAL + 0.6, 2.2]);
+  return l;
+}
+
+/* Geometrías del bioma por acabado: {base, oro, gema} (cualquiera puede ser null). */
+export function construirJoyero(nombre) {
+  const A = arteBioma(nombre), o = new Obra();
+  o.sombra = A.sombra;
+  o.joyas = A.joyas;
+
+  /* Bordes de la calzada: raíl de oro redondo, cordón de esmalte del bioma por fuera y un cabujón cada tramo. */
+  const largo = Z_CERCA - Z_PORTAL + 1;
+  for (const lado of [-1, 1]) {
+    o.oro.pon(new THREE.CylinderGeometry(0.2, 0.2, largo, 10, 1, true).rotateX(Math.PI / 2), ORO, lado * X_RIEL, 0.1, Z_CERCA - largo / 2);
+    o.pon(new THREE.CylinderGeometry(0.13, 0.13, largo, 8, 1, true).rotateX(Math.PI / 2), A.bordillo[1], lado * (X_RIEL + 0.3), 0.04, Z_CERCA - largo / 2);
+  }
+  for (const p of gemasBordillo()) o.gema.pon(geoCabujon(0.2, 0.75, 8, 3), o.joyaN(p.k), p.x, 0.2, p.z);
+
+  /* Atrezzo: un grupo con intención cada pocos metros a cada lado, y relleno de fondo donde se abre la vista. */
+  for (let k = 0; ; k++) {
+    const z = 2.5 - k * PASO_GRUPO;
+    if (z < Z_PORTAL + 3) break;
+    for (const lado of [-1, 1]) {
+      const a = anchoVisible(z) + 1.2 - X_BORDE, s = k * 2 + (lado > 0 ? 1 : 0);
+      const turno = k + (lado > 0 ? 2 : 0);
+      A.grupo({ o, lado, z, a, k: turno, X: d => lado * (X_BORDE + d) });
+      for (let d = 4.8, i = 0; d < a; d += 3.3, i++) {
+        A.fondo(o, lado * (X_BORDE + d + ruido(s * 5.3 + i) * 1.2), z + (ruido(s * 9.1 + i) - 0.5) * 2.4, turno + i);
+      }
+    }
+  }
+
+  /* Portal, con el mismo acabado. */
+  o.oz = Z_PORTAL;
+  (PORTALES[nombre] || PORTALES.pradera).obra(o);
+  o.oz = 0;
+  return { base: o.unir(), oro: o.oro.unir(), gema: o.gema.unir() };
+}
+
+/* Compatibilidad: solo la geometría base (esmalte) del bioma. */
+export function construirDiorama(nombre) {
+  const j = construirJoyero(nombre);
+  if (j.oro) j.oro.dispose();
+  if (j.gema) j.gema.dispose();
+  return j.base;
+}

@@ -1,0 +1,191 @@
+/* Capas de efectos: un InstancedMesh con color y transparencia POR INSTANCIA (atributo `tinte`), para
+   estelas, rayos, anillos gordos, auras, estrellas, nubecitas y columnas. Una llamada de dibujo por capa.
+   Acabado de juguete: formas de color plano y borde nítido. Cada textura codifica tres cosas:
+     alfa = la forma;  rojo = brillo blanco (reflejo de plástico);  verde = contorno de tinta.
+   Dos formas de uso, que se pueden mezclar en el mismo fotograma:
+   - inmediata:  capa.empezar();  capa.poner(...) por cada cosa;  capa.acabar(dt);
+   - efímera:    capa.soltar(...) una vez; la capa lo anima (crece con rebote y desaparece) y lo retira sola. */
+import * as THREE from 'three';
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _eje = new THREE.Vector3(0, 1, 0), _c = new THREE.Color();
+
+const VERT = `
+attribute vec4 tinte;
+varying vec2 vUv;
+varying vec4 vTinte;
+void main() {
+  vUv = uv;
+  vTinte = tinte;
+  vec4 p = vec4(position, 1.0);
+  #ifdef USE_INSTANCING
+    p = instanceMatrix * p;
+  #endif
+  gl_Position = projectionMatrix * modelViewMatrix * p;
+}`;
+const FRAG = `
+uniform sampler2D mapa;
+uniform float nucleo;
+varying vec2 vUv;
+varying vec4 vTinte;
+void main() {
+  vec4 t = texture2D(mapa, vUv);
+  vec3 c = mix(vTinte.rgb, vec3(1.0), t.r * nucleo);
+  c = mix(c, vec3(0.043, 0.017, 0.007), t.g);
+  gl_FragColor = vec4(c, t.a * vTinte.a);
+  #include <colorspace_fragment>
+}`;
+
+const CUERPO = 'rgb(0,0,0)', BRILLO = 'rgb(255,0,0)', TINTA = 'rgb(0,255,0)';
+
+function lienzo(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return [c, c.getContext('2d')];
+}
+
+/* Bolita de color plano con su reflejo. */
+export function texPunto() {
+  const [c, g] = lienzo(64, 64);
+  g.fillStyle = CUERPO;
+  g.beginPath(); g.arc(32, 32, 29, 0, Math.PI * 2); g.fill();
+  g.fillStyle = BRILLO;
+  g.beginPath(); g.ellipse(23, 22, 9, 6, -0.6, 0, Math.PI * 2); g.fill();
+  return new THREE.CanvasTexture(c);
+}
+/* Anillo gordo de borde nítido, con un velo dentro y un reflejo en arco. */
+export function texAnillo() {
+  const [c, g] = lienzo(128, 128);
+  g.fillStyle = 'rgba(0,0,0,0.16)';
+  g.beginPath(); g.arc(64, 64, 44, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = CUERPO; g.lineWidth = 17;
+  g.beginPath(); g.arc(64, 64, 50, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = BRILLO; g.lineWidth = 5; g.lineCap = 'round';
+  g.beginPath(); g.arc(64, 64, 52, Math.PI * 1.05, Math.PI * 1.55); g.stroke();
+  return new THREE.CanvasTexture(c);
+}
+/* Estela: cuña plana, ancha en la punta (arriba del lienzo) y afilada en la cola, con alma blanca. */
+export function texHaz() {
+  const [c, g] = lienzo(16, 64), gr = g.createLinearGradient(0, 0, 0, 64);
+  gr.addColorStop(0, 'rgba(0,0,0,0.95)');
+  gr.addColorStop(1, 'rgba(0,0,0,0.4)');
+  g.fillStyle = gr;
+  g.beginPath(); g.moveTo(1, 0); g.lineTo(15, 0); g.lineTo(9, 64); g.lineTo(7, 64); g.closePath(); g.fill();
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = BRILLO;
+  g.beginPath(); g.moveTo(5.5, 0); g.lineTo(10.5, 0); g.lineTo(8, 30); g.closePath(); g.fill();
+  return new THREE.CanvasTexture(c);
+}
+/* Columna de caramelo: franjas verticales (color y blanco) en tres escalones que se deshacen hacia arriba. */
+export function texColumna() {
+  const [c, g] = lienzo(16, 64);
+  const banda = (y0, y1, a) => {
+    g.fillStyle = 'rgba(0,0,0,' + a + ')'; g.fillRect(0, y0, 16, y1 - y0);
+    g.fillStyle = 'rgba(255,0,0,' + a + ')'; g.fillRect(0, y0, 4, y1 - y0); g.fillRect(8, y0, 4, y1 - y0);
+  };
+  banda(40, 64, 0.9); banda(22, 40, 0.55); banda(8, 22, 0.25);
+  return new THREE.CanvasTexture(c);
+}
+/* Estrella gordita de cinco puntas con contorno de tinta y reflejo. */
+export function texEstrella() {
+  const [c, g] = lienzo(128, 128);
+  const traza = () => {
+    g.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 27 : 52;
+      const x = 64 + Math.cos(a) * r, y = 66 + Math.sin(a) * r;
+      if (i) g.lineTo(x, y); else g.moveTo(x, y);
+    }
+    g.closePath();
+  };
+  g.lineJoin = 'round';
+  traza(); g.strokeStyle = TINTA; g.lineWidth = 16; g.stroke();
+  traza(); g.strokeStyle = CUERPO; g.lineWidth = 5; g.stroke();
+  traza(); g.fillStyle = CUERPO; g.fill();
+  g.fillStyle = BRILLO;
+  g.beginPath(); g.ellipse(54, 52, 11, 7, -0.6, 0, Math.PI * 2); g.fill();
+  return new THREE.CanvasTexture(c);
+}
+/* Nubecita redonda (cuatro bolas) con contorno de tinta y reflejo. */
+export function texNube() {
+  const [c, g] = lienzo(128, 128);
+  const bolas = [[40, 76, 25], [66, 58, 33], [93, 78, 23], [64, 86, 27]];
+  g.strokeStyle = TINTA; g.lineWidth = 10;
+  for (const b of bolas) { g.beginPath(); g.arc(b[0], b[1], b[2], 0, Math.PI * 2); g.stroke(); }
+  g.fillStyle = CUERPO;
+  for (const b of bolas) { g.beginPath(); g.arc(b[0], b[1], b[2] + 0.5, 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = BRILLO;
+  g.beginPath(); g.ellipse(56, 46, 13, 8, -0.5, 0, Math.PI * 2); g.fill();
+  return new THREE.CanvasTexture(c);
+}
+
+/* Geometrías de 1 × 1: el tamaño lo da la escala de cada instancia. */
+export const geoSuelo = () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);                     /* tumbada, centrada */
+export const geoCartel = () => new THREE.PlaneGeometry(1, 1).rotateX(-0.42);                            /* de cara a la cámara fija */
+export const geoHaz = () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5);  /* punta en z = 0, cola hacia +z */
+export const geoColumna = () => new THREE.CylinderGeometry(0.5, 0.5, 1, 10, 1, true).translate(0, 0.5, 0);
+
+export class Capa {
+  /* nucleo (0..1): cuánto se blanquea el reflejo dibujado en la textura. */
+  constructor(geo, textura, max, escena, nucleo = 0) {
+    this.max = max; this.n = 0; this.vivos = [];
+    this.tinte = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4);
+    this.tinte.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('tinte', this.tinte);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { mapa: { value: textura }, nucleo: { value: nucleo } },
+      vertexShader: VERT, fragmentShader: FRAG,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+    this.malla = new THREE.InstancedMesh(geo, mat, max);
+    this.malla.count = 0;
+    this.malla.frustumCulled = false;
+    this.malla.renderOrder = 3;
+    this.malla.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    escena.add(this.malla);
+  }
+
+  empezar() { this.n = 0; }
+
+  poner(x, y, z, sx, sy, sz, color, alfa, giro) {
+    if (this.n >= this.max) return;
+    if (giro) {
+      _q.setFromAxisAngle(_eje, giro);
+      _m.compose(_p.set(x, y, z), _q, _s.set(sx, sy, sz));
+    } else _m.makeScale(sx, sy, sz).setPosition(x, y, z);
+    this.malla.setMatrixAt(this.n, _m);
+    _c.setHex(color);
+    const a = this.tinte.array, k = this.n * 4;
+    a[k] = _c.r; a[k + 1] = _c.g; a[k + 2] = _c.b; a[k + 3] = alfa;
+    this.n++;
+  }
+
+  /* Efímero: la escala va de (ax,ay,az) a (bx,by,bz) en `vida` segundos, con un pequeño rebote, y al final
+     desaparece de golpe (color plano hasta el último tercio). sube = m/s hacia arriba. */
+  soltar(x, y, z, ax, ay, az, bx, by, bz, vida, color, alfa = 1, sube = 0) {
+    if (this.vivos.length >= this.max) return;
+    this.vivos.push({ x, y, z, ax, ay, az, bx, by, bz, vida, color, alfa, sube, t: 0 });
+  }
+
+  limpiar() { this.vivos.length = 0; }
+
+  acabar(dt) {
+    const v = this.vivos;
+    let n = 0;
+    for (let i = 0; i < v.length; i++) {
+      const o = v[i];
+      o.t += dt;
+      const u = o.t / o.vida;
+      if (u >= 1) continue;
+      v[n++] = o;
+      const w = u - 1, e = 1 + 2.2 * w * w * w + 1.2 * w * w; /* salida con rebote */
+      o.y += o.sube * dt;
+      const apaga = u < 0.66 ? 1 : 1 - (u - 0.66) / 0.34;
+      this.poner(o.x, o.y, o.z, o.ax + (o.bx - o.ax) * e, o.ay + (o.by - o.ay) * e, o.az + (o.bz - o.az) * e, o.color, o.alfa * apaga);
+    }
+    v.length = n;
+    this.malla.count = this.n;
+    this.malla.instanceMatrix.needsUpdate = true;
+    this.tinte.needsUpdate = true;
+  }
+}

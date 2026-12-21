@@ -1,0 +1,532 @@
+/* Todo lo que rodea a la partida: menú principal, campamento (tienda), mapa de niveles y pantalla final.
+   Interfaz de joyero: cada toque suena y estalla (tacto.js), las pantallas entran cayendo y botando
+   detrás de una cortinilla redonda, y nada de eso retrasa la acción: el cambio de pantalla es inmediato.
+   La VICTORIA usa el tema «Gran Premio» (granpremio.js): marquesina de bombillas, título dorado con
+   brillo, oro que sube contando con monedas que saltan y estrellas que caen.
+   Los arcos se enseñan con la imagen de su modelo 3D (iconos.js): en «Arco inicial» del campamento y,
+   si en la partida se consiguió un arma, en el panel de victoria.
+   MAPA compacto: el alto de cada casilla (--fila) sale del alto de la pantalla para que los 10 niveles
+   quepan sin scroll; los niveles con minijefe llevan su pictograma (calavera con corona) en la ficha
+   y lo nombran en la línea de debajo. El CSS del mapa compacto se inyecta aquí (estiloMapa).
+   ANUNCIO «×2 oro» (anuncios.js): en la pantalla final, bajo el oro, el botón #f-x2 (solo si la
+   plataforma tiene anuncio y se ganó algo). Si se ve entero, se suma otra vez el oro de la partida.
+   IDIOMAS: todos los textos salen de textos.js (t); al cambiar de idioma se repinta la pantalla visible.
+   Los textos de las mejoras (valor y vista previa) se componen aquí, por id, para no tocar mejoras.js. */
+import { NIVELES, BIOMAS, BASE } from './niveles.js';
+import { ARCOS } from './arcos.js';
+import { limitar } from './config.js';
+import { leer, escribir } from './guardado.js';
+import { MEJORAS, precio, comprar, nivelMejora, hayCompraPosible } from './mejoras.js';
+import { RANGOS, rangosDe } from './rangos.js';
+import { cifra } from './hud.js';
+import { tacto, COLORES } from './tacto.js';
+import { bombillas, lluvia, apagar } from './granpremio.js';
+import { iconosArco } from './iconos.js';
+import { anuncios } from './anuncios.js';
+import { t, num, alCambiarIdioma, encajar, encajarTodo } from './textos.js';
+
+const $ = id => document.getElementById(id);
+const hex = n => '#' + n.toString(16).padStart(6, '0');
+const ICO = id => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const CORTINA = { menu: '#1E2C8C', tienda: '#F0B429', mapa: '#2468FF', juego: '#EAF8FF' };
+const BARRA_JEFE = 'linear-gradient(180deg,#FF8AA0,#E8123C 55%,#9A0828)';
+const BARRA_MIA = 'linear-gradient(180deg,#9FF0FF,#2E86FF 55%,#1746F0)';
+
+/* Pictograma del minijefe: calavera redondeada con corona sobre una chapa roja con aro de oro. */
+const CAPITAN = '<svg class="n-cap" viewBox="0 0 24 24" aria-hidden="true">'
+  + '<circle cx="12" cy="12" r="10.6" fill="#E8123C" stroke="#FFC53A" stroke-width="2.2"/>'
+  + '<path d="M6.2 7a6 6 0 0 1 4.6-3" fill="none" stroke="#FF9AB0" stroke-width="1.6" stroke-linecap="round"/>'
+  + '<path d="M12 11.2a4.6 4.4 0 0 0-4.6 4.4c0 1.3.6 2.3 1.5 3v.9a.9.9 0 0 0 .9.9h4.4a.9.9 0 0 0 .9-.9v-.9c.9-.7 1.5-1.7 1.5-3A4.6 4.4 0 0 0 12 11.2z" fill="#FFF8E7" stroke="#0B1240" stroke-width="1.1" stroke-linejoin="round"/>'
+  + '<circle cx="10.3" cy="15.8" r="1.1" fill="#0B1240"/><circle cx="13.7" cy="15.8" r="1.1" fill="#0B1240"/>'
+  + '<path d="M7.4 7.8l1.9 1.8L12 6.2l2.7 3.4 1.9-1.8-.6 4H8z" fill="#FFD34D" stroke="#0B1240" stroke-width="1" stroke-linejoin="round"/>'
+  + '</svg>';
+
+/* Mapa compacto: --fila = alto de cada casilla, repartiendo el alto libre entre todos los niveles. */
+function estiloMapa() {
+  try {
+    if (document.getElementById('mapa-css')) return;
+    const n = NIVELES.length, fila = u => 'clamp(40px,calc((100' + u + ' - 240px)/' + n + '),84px)';
+    const st = document.createElement('style');
+    st.id = 'mapa-css';
+    st.textContent = '#mapa{gap:7px;--fila:' + fila('vh') + '}'
+      + '@supports (height:100dvh){#mapa{--fila:' + fila('dvh') + '}}'
+      + '#mapa .cinta{font-size:20px;padding:3px 18px 5px}'
+      + '#mapa .fila{padding-top:4px;padding-bottom:8px}'
+      + '#mapa .nivel{height:var(--fila)}'
+      + '#mapa .ficha{top:5px;width:calc(var(--fila) - 10px);height:calc(var(--fila) - 10px);margin-left:calc(var(--fila)/-2 + 5px);border-width:3px;box-shadow:0 4px 0 var(--noche),0 7px 8px rgba(0,0,20,.4)}'
+      + '#mapa .nivel.elegido .ficha{box-shadow:0 0 0 3px #BFF6FF,0 4px 0 var(--noche),0 7px 8px rgba(0,0,20,.4)}'
+      + '@keyframes botecitoMapa{0%{transform:translateY(0) scale(1.04,.96)}100%{transform:translateY(-4px) scale(.98,1.04)}}'
+      + '#mapa .nivel.siguiente .ficha{animation-name:botecitoMapa}'
+      + '#mapa .n-num{font-size:calc(var(--fila)*.42);-webkit-text-stroke-width:4px}'
+      + '#mapa .n-est{right:calc(var(--fila)*-.14);top:calc(var(--fila)*-.14);width:calc(var(--fila)*.4);height:calc(var(--fila)*.4)}'
+      + '#mapa .n-cap{position:absolute;display:block;left:calc(var(--fila)*-.16);bottom:calc(var(--fila)*-.1);width:calc(var(--fila)*.44);height:calc(var(--fila)*.44);filter:drop-shadow(0 2px 0 #070B2A)}'
+      + '#mapa .nivel.der .n-cap{left:auto;right:calc(var(--fila)*-.16)}'
+      + '#mapa .n-txt{bottom:0;gap:1px;left:calc(20% + var(--fila)*.58)}'
+      + '#mapa .nivel.der .n-txt{left:2px;right:calc(20% + var(--fila)*.58)}'
+      + '#mapa .n-txt b{font-size:clamp(15px,calc(var(--fila)*.3),24px);-webkit-text-stroke-width:4px;white-space:nowrap}'
+      + '#mapa .n-txt small{font-size:clamp(10px,calc(var(--fila)*.2),13px);line-height:1.1;-webkit-text-stroke-width:3px}';
+    document.head.appendChild(st);
+  } catch (err) { /* sin hoja propia: el mapa queda como estaba (con scroll) */ }
+}
+
+const nombreNivel = nv => t('nivel.' + nv.id);
+const rotuloNivel = nv => t('menu.nivel', { n: nv.id, nombre: nombreNivel(nv) });
+const nombreArco = k => t('arco.' + ARCOS[k].id);
+
+/* «1 campeón, 2 veteranos y 3 reclutas», en el idioma actual. */
+function textoTropa(tropas) {
+  const c = rangosDe(tropas), partes = [];
+  for (let r = RANGOS.length - 1; r >= 0; r--) {
+    if (c[r] > 0) partes.push(t('rango.' + RANGOS[r].id + '.n', { n: c[r] }));
+  }
+  if (!partes.length) return t('rango.nadie');
+  let s = partes[0];
+  for (let i = 1; i < partes.length; i++) s = t(i === partes.length - 1 ? 'lista.y' : 'lista.coma', { a: s, b: partes[i] });
+  return s;
+}
+
+/* Lo que vale una mejora en el nivel n (mismas cuentas que mejoras.js y guardado.js). */
+function valorMejora(m, n) {
+  if (m.id === 'tropas') return t('mejora.tropas.valor', { n: BASE.tropas + n });
+  if (m.id === 'dano') return t('mejora.dano.valor', { n: 15 * n });
+  if (m.id === 'cadencia') return t('mejora.cadencia.valor', { n: 10 * n });
+  if (m.id === 'oro') return t('mejora.oro.valor', { n: 20 * n });
+  return nombreArco(Math.min(n, ARCOS.length - 1));
+}
+/* Lo que se nota en la partida con la mejora en el nivel n. */
+function previaMejora(m, n) {
+  if (m.id === 'tropas') return t('mejora.tropas.previa', { tropa: textoTropa(BASE.tropas + n) });
+  if (m.id === 'dano') return t('mejora.dano.previa', { x: num(1 + 0.15 * n, 2) });
+  if (m.id === 'cadencia') return t('mejora.cadencia.previa', { x: num(BASE.cadencia * (1 + 0.1 * n), 2) });
+  if (m.id === 'oro') return t('mejora.oro.previa', { x: num(1 + 0.2 * n, 1) });
+  return t('tiro.' + Math.min(n, ARCOS.length - 1));
+}
+
+/* Fila de chapas: una por soldado, más grande cuanto más alto el rango (leyendas y campeones primero). */
+function chapas(tropas) {
+  const c = rangosDe(tropas);
+  let h = '';
+  for (let r = 3; r >= 0; r--) for (let i = 0; i < Math.min(c[r], 9); i++) h += `<i class="ch r${r}"></i>`;
+  return `<div class="chapas">${h}</div>`;
+}
+
+/* Muestra gráfica de una mejora en el nivel n (chapas de rango, el arco en 3D...). */
+function muestra(m, n) {
+  if (m.id === 'tropas') return chapas(BASE.tropas + n);
+  if (m.id === 'arco') {
+    const k = Math.min(n, ARCOS.length - 1), a = ARCOS[k];
+    if (iconosArco[k]) return `<img src="${iconosArco[k]}" alt="" style="display:block;flex:none;width:32px;height:32px;margin:-7px 0">`;
+    return `<i class="fl" style="background:${hex(a.color)};width:${20 + k * 7}px;height:${6 + k}px"></i>`;
+  }
+  return '';
+}
+
+/* Vista previa de la ficha: lo que hay ahora y lo que habrá al comprar. */
+function vistaPrevia(m, n, alMaximo) {
+  const linea = (rotulo, k, clase) =>
+    `<div class="pv${clase}"><div class="et">${rotulo}</div>${muestra(m, k)}<div class="tx">${previaMejora(m, k)}</div></div>`;
+  return '<div class="m-prev">' + linea(t('tienda.ahora'), n, '') + (alMaximo ? '' : linea(t('tienda.despues'), n + 1, ' sig')) + '</div>';
+}
+
+/* Icono redondo de la ficha: en «Arco inicial», el arco que se tiene ahora. */
+function iconoFicha(m, n) {
+  if (m.id === 'arco') {
+    const k = Math.min(n, ARCOS.length - 1);
+    if (iconosArco[k]) {
+      return `<div class="m-ico" style="background:${hex(ARCOS[k].color)}"><img src="${iconosArco[k]}" alt="" style="position:relative;display:block;width:38px;height:38px"></div>`;
+    }
+  }
+  return `<div class="m-ico" style="background:${m.color}"><svg viewBox="0 0 24 24">${m.icono}</svg></div>`;
+}
+
+export class Pantallas {
+  /* alJugar(idNivel) arranca una partida; sonido es el objeto de sonido.js;
+     alDoblar(n) avisa de que el anuncio «×2» ha sumado n de oro al guardado. */
+  constructor({ sonido, alJugar, alDoblar }) {
+    this.sonido = sonido; this.alJugar = alJugar; this.alDoblar = alDoblar || null;
+    this.actual = null;      /* 'menu' | 'tienda' | 'mapa' | 'fin' | null (partida o carga) */
+    this.oroVisto = 0;
+    this.datosFin = null;
+    this.serie = 0;          /* cambia con cada pantalla: cancela los remates pendientes de la anterior */
+    this.nCuenta = 0;        /* cambia con cada cuenta del oro: solo sigue la última */
+    this.x2Visto = false;    /* el botón «×2 oro» está a la vista */
+    this.x2Hecho = false;    /* ya se dobló el oro en esta pantalla final */
+    this.x2Viendo = false;   /* anuncio «×2» en curso */
+    this.marco = $('marco');
+    this.capas = { menu: $('menu'), tienda: $('tienda'), mapa: $('mapa'), fin: $('fin') };
+    const d = leer();
+    this.oroVisto = d.oro;
+    this.elegido = limitar(d.nivelMax, 1, NIVELES.length);
+    tacto.instalar();
+    estiloMapa();
+
+    /* Hueco del arma conseguida en el panel final (solo se enseña en la victoria con arma nueva). */
+    this.fArma = document.createElement('div');
+    this.fArma.id = 'f-arma';
+    this.fArma.style.cssText = 'display:none;align-items:center;justify-content:center;gap:8px;margin:2px 0;font-size:15px;line-height:1.15;color:#FFE27A;text-align:left';
+    const pista = $('f-pista');
+    if (pista && pista.parentNode) pista.parentNode.insertBefore(this.fArma, pista);
+
+    const clic = (id, son, tono, fn) => {
+      const b = $(id);
+      if (!b) return;
+      b.addEventListener('click', () => {
+        if (anuncios.enCurso) return;   /* botones bloqueados mientras se ve un anuncio */
+        this.sonido.activar(); this.sonar(son, tono); fn();
+      });
+    };
+    clic('b-jugar', 'clic', 1.25, () => this.alJugar(this.elegido));
+    clic('b-campamento', 'clic', 1, () => this.mostrar('tienda'));
+    clic('b-mapa', 'clic', 1.1, () => this.mostrar('mapa'));
+    clic('t-volver', 'volver', 1, () => this.mostrar('menu'));
+    clic('t-jugar', 'clic', 1.25, () => this.alJugar(this.elegido));
+    clic('p-volver', 'volver', 1, () => this.mostrar('menu'));
+    clic('f-principal', 'clic', 1.25, () => {
+      const f = this.datosFin;
+      if (f) this.alJugar(f.siguiente ? f.nivel.id + 1 : f.nivel.id);
+    });
+    clic('f-segundo', 'clic', 0.95, () => { if (this.datosFin) this.alJugar(this.datosFin.nivel.id); });
+    clic('f-campamento', 'clic', 1, () => this.mostrar('tienda'));
+    clic('f-x2', 'clic', 1.3, () => { this.doblar(); });
+
+    $('t-lista').addEventListener('click', ev => {
+      const b = ev.target.closest ? ev.target.closest('button[data-id]') : null;
+      if (!b) return;
+      this.sonido.activar();
+      const id = b.dataset.id, g = leer(), antes = nivelMejora(g, id);
+      if (b.classList.contains('tope')) { this.negar(b); return; }
+      if (!comprar(g, id)) { /* sin oro: el botón dice que no y el contador tiembla */
+        this.negar(b);
+        tacto.animar($('t-pastilla'), 'no', 400);
+        return;
+      }
+      escribir(g);
+      this.sonar('compra', 1);
+      tacto.vibrar(18);
+      this.capas.tienda.classList.remove('entra');
+      this.pintarTienda();
+      this.celebrarCompra(id, antes);
+    });
+    $('p-niveles').addEventListener('click', ev => {
+      const b = ev.target.closest ? ev.target.closest('button[data-id]') : null;
+      if (!b) return;
+      this.sonido.activar();
+      if (b.classList.contains('cerrado')) { this.negar(b); return; } /* el candado se sacude */
+      this.sonar('clic', 1.25);
+      this.elegido = limitar(parseInt(b.dataset.id, 10) || 1, 1, NIVELES.length);
+      this.alJugar(this.elegido);
+    });
+    $('b-sonido').addEventListener('click', () => {
+      if (anuncios.enCurso) return;
+      this.sonido.activar();
+      const mudo = this.sonido.alternar();
+      this.pintarSonido();
+      if (!mudo) this.sonar('clic', 1.4);
+    });
+    this.pintarSonido();
+
+    /* Cambio de idioma: se repinta la pantalla que esté a la vista, sin animaciones de entrada. */
+    alCambiarIdioma(() => {
+      const c = this.actual ? this.capas[this.actual] : null;
+      if (c) c.classList.remove('entra');
+      if (this.actual === 'menu') this.pintarMenu();
+      else if (this.actual === 'tienda') this.pintarTienda();
+      else if (this.actual === 'mapa') this.pintarMapa();
+      if (c) encajarTodo(c);
+    });
+  }
+
+  sonar(nombre, tono = 1) { this.sonido.tocar(nombre, tono * (0.96 + Math.random() * 0.08)); }
+
+  /* «No»: temblor, sonido apagado y vibración doble. */
+  negar(el) {
+    tacto.animar(el, 'no', 400);
+    this.sonido.tocar('no', 0.9 + Math.random() * 0.15);
+    tacto.vibrar([16, 40, 16]);
+  }
+
+  pintarSonido() { $('b-sonido').classList.toggle('mudo', this.sonido.mudo); }
+
+  mostrar(nombre) {
+    const antes = this.actual;
+    this.actual = nombre || null;
+    this.serie++;
+    if (nombre !== 'fin') this.x2Visto = false;
+    for (const k in this.capas) {
+      const c = this.capas[k];
+      c.classList.toggle('vista', k === nombre);
+      if (k !== nombre) c.classList.remove('entra');
+    }
+    this.marco.classList.toggle('con-ui', !!nombre);
+    if (nombre === 'menu') this.pintarMenu();
+    else if (nombre === 'tienda') this.pintarTienda();
+    else if (nombre === 'mapa') this.pintarMapa();
+    if (nombre && this.capas[nombre]) {
+      const c = this.capas[nombre];
+      c.scrollTop = 0;
+      encajarTodo(c);                /* rótulos de una línea: que quepan en cualquier idioma */
+      tacto.animar(c, 'entra', 900); /* los elementos caen y botan, escalonados */
+    }
+    if (antes !== this.actual && nombre !== 'fin') tacto.cortina(CORTINA[nombre || 'juego']);
+  }
+
+  /* Acción principal de la pantalla visible (tecla Intro). */
+  intro() {
+    if (anuncios.enCurso) return;
+    const id = this.actual === 'menu' ? 'b-jugar' : this.actual === 'tienda' ? 't-jugar' : this.actual === 'fin' ? 'f-principal' : null;
+    if (!id) return;
+    const b = $(id);
+    tacto.animar(b, 'suelta', 360);
+    b.click();
+  }
+
+  pintarMenu() {
+    const d = leer(), nv = NIVELES[this.elegido - 1];
+    this.oroVisto = d.oro;
+    $('m-oro').textContent = cifra(Math.floor(d.oro));
+    $('m-nivel').textContent = rotuloNivel(nv);
+    $('b-campamento').classList.toggle('aviso', hayCompraPosible(d));
+  }
+
+  pintarTienda() {
+    const d = leer(), nv = NIVELES[this.elegido - 1];
+    this.oroVisto = d.oro;
+    $('t-oro').textContent = cifra(Math.floor(d.oro));
+    $('t-jugar').innerHTML = ICO('jugar') + '<span>' + t('tienda.jugar', { n: nv.id }) + '</span>';
+    $('t-lista').innerHTML = MEJORAS.map(m => {
+      const n = Math.min(nivelMejora(d, m.id), m.max), p = precio(m.id, n);
+      const sub = p === null ? valorMejora(m, n) + ' · ' + t('tienda.max') : valorMejora(m, n) + ' → ' + valorMejora(m, n + 1);
+      const boton = p === null
+        ? `<button class="boton compra tope" type="button" data-id="${m.id}" aria-disabled="true">${t('tienda.max')}</button>`
+        : `<button class="boton compra premio${p > d.oro ? ' sinoro' : ''}" type="button" data-id="${m.id}">${ICO('moneda')}${cifra(p)}</button>`;
+      return `<div class="mejora" data-ficha="${m.id}">${iconoFicha(m, n)}`
+        + `<div class="m-txt"><b>${t('mejora.' + m.id)}</b>`
+        + `<div class="nv"><i class="nv-r" style="transform:scaleX(${(n / m.max).toFixed(3)})"></i><em>${t('tienda.nv', { n, max: m.max })}</em></div>`
+        + `<span>${sub}</span>${vistaPrevia(m, n, p === null)}</div>${boton}</div>`;
+    }).join('');
+  }
+
+  /* Compra hecha: la ficha salta, la barra de nivel se rellena con un «pop» y vuelan monedas del
+     contador a la ficha. */
+  celebrarCompra(id, antes) {
+    const pastilla = $('t-pastilla'), oro = $('t-oro');
+    oro.classList.remove('bote'); void oro.offsetWidth; oro.classList.add('bote');
+    tacto.animar(pastilla, 'baja', 440);
+    const ficha = $('t-lista').querySelector('[data-ficha="' + id + '"]');
+    const m = MEJORAS.find(x => x.id === id);
+    if (!ficha || !m) return;
+    tacto.animar(ficha, 'salta', 460);
+    const r = ficha.querySelector('.nv-r'), em = ficha.querySelector('.nv em');
+    if (r) {
+      r.style.transition = 'none';
+      r.style.transform = 'scaleX(' + (antes / m.max).toFixed(3) + ')';
+      void r.offsetWidth;
+      r.style.transition = '';
+      r.style.transform = 'scaleX(' + (Math.min(antes + 1, m.max) / m.max).toFixed(3) + ')';
+    }
+    if (em) tacto.animar(em, 'bote', 360);
+    const ico = ficha.querySelector('.m-ico');
+    tacto.monedas(pastilla, ico, 6, () => {
+      if (this.actual !== 'tienda') return;
+      tacto.estallidoEn(ico, COLORES.premio, 8, 0.9);
+      this.sonido.tocar('pop', 1.1 + antes * 0.03);
+    });
+  }
+
+  /* Mapa: tablero de fichas en zigzag unidas por un camino punteado. Las casillas son todas iguales
+     (alto --fila), así que el camino se traza en porcentajes del alto total. Los niveles con minijefe
+     llevan su pictograma en la ficha y lo nombran debajo («Jefe: Dragón · Capitán: Demonio Alado»). */
+  pintarMapa() {
+    const d = leer(), N = NIVELES.length;
+    this.oroVisto = d.oro;
+    const po = $('p-oro');
+    if (po) po.textContent = cifra(Math.floor(d.oro));
+    const yDe = i => ((i + 0.5) / N * 100).toFixed(2) + '%';
+    let lineas = '';
+    for (let i = 0; i < N - 1; i++) {
+      const x1 = i % 2 ? 80 : 20, x2 = (i + 1) % 2 ? 80 : 20;
+      const hecho = NIVELES[i].id <= d.superado;
+      lineas += `<line x1="${x1}%" y1="${yDe(i)}" x2="${x2}%" y2="${yDe(i + 1)}"${hecho ? ' class="hecho"' : ''}/>`;
+    }
+    const filas = NIVELES.map((nv, i) => {
+      const b = BIOMAS[nv.bioma], abierto = nv.id <= d.nivelMax, hecho = nv.id <= d.superado;
+      const siguiente = abierto && !hecho && nv.id === d.nivelMax;
+      const estado = hecho ? ICO('estrella') : abierto ? ICO('jugar') : ICO('candado');
+      const capitan = nv.minijefe && nv.minijefes && nv.minijefes.length ? nv.minijefe : null;
+      const jefes = t('mapa.jefe', { nombre: t('jefe.' + nv.jefe) })
+        + (capitan ? ' · ' + t('mapa.capitan', { nombre: t('capitan.' + capitan.modelo) }) : '');
+      const pie = abierto ? jefes : t('mapa.bloqueado', { n: nv.id - 1 });
+      const clases = 'nivel' + (i % 2 ? ' der' : '') + (abierto ? '' : ' cerrado') + (nv.id === this.elegido ? ' elegido' : '') + (siguiente ? ' siguiente' : '');
+      return `<button class="${clases}" type="button" data-id="${nv.id}"${abierto ? '' : ' aria-disabled="true"'} `
+        + `style="--cielo:${hex(b.cielo)};--suelo:${b.suelo[0]}">`
+        + `<span class="ficha"><span class="n-num">${nv.id}</span><span class="n-est">${estado}</span>${capitan ? CAPITAN : ''}</span>`
+        + `<span class="n-txt"><b>${nombreNivel(nv)}</b><small>${pie}</small></span></button>`;
+    }).join('');
+    const cont = $('p-niveles');
+    cont.innerHTML = `<svg class="camino" aria-hidden="true">${lineas}</svg>` + filas;
+    /* los nombres van en una línea: si alguno no cabe (idiomas largos), se le baja la letra */
+    for (const b of cont.querySelectorAll('.n-txt b')) encajar(b);
+  }
+
+  /* datos: {victoria, nivel, ganado, bajas, cerca, barra (0..1 o null), barraJefe, siguiente,
+     arma (índice del arco conseguido en la partida, o null)}. */
+  fin(datos) {
+    this.datosFin = datos;
+    const d = leer();
+    this.oroVisto = d.oro;
+    this.elegido = datos.siguiente ? datos.nivel.id + 1 : datos.nivel.id;
+    const capa = this.capas.fin, panel = $('f-panel'), titulo = $('f-titulo');
+    capa.classList.toggle('victoria', datos.victoria);
+    capa.classList.toggle('derrota', !datos.victoria);
+    /* La victoria es una pantalla de premio: tema «Gran Premio». La derrota se queda en Joyero. */
+    panel.classList.toggle('granpremio', datos.victoria);
+    titulo.classList.toggle('gp-titulo', datos.victoria);
+    titulo.textContent = t(datos.victoria ? 'fin.victoria' : 'fin.derrota');
+    titulo.setAttribute('data-t', titulo.textContent);
+    $('f-nivel').textContent = rotuloNivel(datos.nivel);
+    $('f-cerca').textContent = datos.cerca;
+    const tubo = $('f-tubo');
+    if (datos.barra === null || datos.barra === undefined) tubo.style.display = 'none';
+    else {
+      tubo.style.display = 'block';
+      const r = $('f-relleno');
+      r.style.transform = 'translateX(' + (limitar(datos.barra, 0, 1) * 100 - 100).toFixed(1) + '%)';
+      r.style.background = datos.barraJefe ? BARRA_JEFE : BARRA_MIA;
+    }
+    $('f-bajas').textContent = t('fin.bajas', { n: datos.bajas, oro: cifra(Math.floor(d.oro)) });
+    $('f-principal').textContent = t(datos.siguiente ? 'fin.siguiente' : datos.victoria ? 'fin.repetir' : 'fin.reintentar');
+    $('f-principal').classList.toggle('premio', !!datos.siguiente);
+    $('f-segundo').style.display = datos.siguiente ? '' : 'none';
+    $('f-campamento').classList.toggle('aviso', hayCompraPosible(d));
+
+    /* Botón «×2 oro»: solo si hay algo que doblar y la plataforma tiene anuncio ahora mismo. */
+    this.x2Hecho = false;
+    this.x2Viendo = false;
+    const bx = $('f-x2');
+    let puedeX2 = false;
+    if (bx) {
+      puedeX2 = datos.ganado > 0 && anuncios.disponible('oro_x2');
+      bx.classList.remove('viendo');
+      bx.classList.toggle('vista', puedeX2);
+    }
+
+    /* El arma conseguida en la partida: la imagen de su modelo 3D y su nombre. */
+    const arma = datos.victoria && Number.isInteger(datos.arma) ? ARCOS[datos.arma] : null;
+    if (arma) {
+      const url = iconosArco[datos.arma];
+      this.fArma.innerHTML = (url ? `<img src="${url}" alt="" style="display:block;flex:none;width:76px;height:76px;margin:-6px 0;animation:respira 1s ease-in-out infinite alternate">` : '')
+        + `<span>${t('arco.conseguido', { nombre: nombreArco(datos.arma) })}</span>`;
+      this.fArma.style.display = 'flex';
+    } else {
+      this.fArma.style.display = 'none';
+      this.fArma.textContent = '';
+    }
+
+    /* Estrellas: 1 por ganar, 2 si el escuadrón acaba con un campeón, 3 si acaba con una leyenda. */
+    const tropas = (window.__juego && Number.isFinite(window.__juego.tropas)) ? window.__juego.tropas : 0;
+    const rangos = rangosDe(tropas);
+    const estrellas = !datos.victoria ? 0 : rangos[3] > 0 ? 3 : rangos[2] > 0 ? 2 : 1;
+    const caja = $('f-estrellas'), ests = caja ? Array.from(caja.children) : [];
+    if (caja) caja.style.display = datos.victoria ? 'flex' : 'none';
+    for (const e of ests) e.classList.remove('gana');
+    const pista = $('f-pista');
+    if (pista) {
+      pista.style.display = datos.victoria ? '' : 'none';
+      pista.textContent = t(estrellas >= 3 ? 'fin.pista3' : estrellas === 2 ? 'fin.pista2' : 'fin.pista1');
+    }
+    $('f-oro').textContent = '+0';
+
+    this.mostrar('fin');
+    this.x2Visto = puedeX2;
+    if (datos.victoria) { /* la marquesina se enciende bombilla a bombilla y empiezan a caer estrellas */
+      bombillas($('f-luces'), { paso: 20, radio: 31 });
+      lluvia($('f-lluvia'), 16);
+    } else apagar($('f-luces'), $('f-lluvia'));
+    const serie = this.serie, vivo = () => this.serie === serie && this.actual === 'fin';
+    if (datos.victoria) {
+      setTimeout(() => { if (vivo()) tacto.confeti(46, COLORES.premio); }, 260);
+      for (let i = 0; i < estrellas && i < ests.length; i++) {
+        setTimeout(() => { /* cada estrella cae con su golpe */
+          if (!vivo()) return;
+          ests[i].classList.add('gana');
+          this.sonido.tocar('medalla', 0.9 + 0.16 * i);
+          this.sonido.tocar('tin', 1 + 0.2 * i);
+          tacto.estallidoEn(ests[i], COLORES.premio, 10, 1.1);
+          tacto.animar(panel, 'golpe', 220);
+          tacto.vibrar(14);
+        }, 430 + i * 290);
+      }
+      if (arma) setTimeout(() => { if (vivo()) tacto.estallidoEn(this.fArma, COLORES.premio, 12, 1.2); }, 430 + estrellas * 290);
+    }
+    setTimeout(() => {
+      /* si ya se dobló el oro, la cuenta doble manda: esta no la pisa */
+      if (vivo() && !this.x2Hecho) this.contar($('f-oro'), datos.ganado, serie, datos.victoria);
+    }, datos.victoria ? 430 + estrellas * 290 : 520);
+  }
+
+  /* Anuncio «×2 oro»: si se ve entero, se suma otra vez el oro de la partida, se guarda, el contador
+     vuelve a subir con monedas y destellos, y el botón desaparece. Si no, no pasa nada. */
+  async doblar() {
+    const f = this.datosFin, b = $('f-x2');
+    if (!f || !b || this.x2Hecho || this.x2Viendo || this.actual !== 'fin' || !this.x2Visto) return;
+    const serie = this.serie;
+    this.x2Viendo = true;
+    b.classList.add('viendo');
+    const ok = await anuncios.ver('oro_x2');
+    this.x2Viendo = false;
+    b.classList.remove('viendo');
+    if (this.serie !== serie || this.actual !== 'fin' || this.datosFin !== f || !ok) return;
+    this.x2Hecho = true;
+    this.x2Visto = false;
+    b.classList.remove('vista');
+    const d = leer();
+    d.oro += f.ganado;
+    escribir(d);
+    this.oroVisto = d.oro;
+    if (this.alDoblar) { try { this.alDoblar(f.ganado); } catch (err) { /* nada */ } }
+    $('f-bajas').textContent = t('fin.bajas', { n: f.bajas, oro: cifra(Math.floor(d.oro)) });
+    $('f-campamento').classList.toggle('aviso', hayCompraPosible(d));
+    const el = $('f-oro');
+    this.sonido.tocar('compra', 1.2);
+    tacto.vibrar(18);
+    tacto.estallidoEn(el, COLORES.premio, 16, 1.3);
+    tacto.confeti(30, COLORES.premio);
+    tacto.animar($('f-panel'), 'golpe', 220);
+    this.contar(el, f.ganado * 2, serie, true, f.ganado);
+  }
+
+  /* El oro ganado sube contando (de `desde` a `hasta`), con tintineo cada vez más agudo, y remata con
+     un estallido. Con `fiesta`, mientras cuenta saltan monedas hacia el contador. */
+  contar(el, hasta, serie, fiesta, desde = 0) {
+    const mio = ++this.nCuenta;
+    const t0 = performance.now(), dura = hasta > desde ? (fiesta ? 1300 : 900) : 0;
+    const ico = fiesta && el.parentNode ? el.parentNode.querySelector('.ico') : null;
+    let visto = -1, tTin = 0, tMon = 0;
+    const paso = ahora => {
+      const u = dura ? Math.min(1, (ahora - t0) / dura) : 1;
+      if (this.serie !== serie || this.nCuenta !== mio) return;
+      if (u < 1) {
+        const v = Math.floor(desde + (hasta - desde) * u);
+        if (v !== visto) {
+          visto = v;
+          el.textContent = '+' + cifra(v);
+          if (ahora - tTin > 70) { tTin = ahora; this.sonido.tocar('tin', 0.9 + u * 0.8); }
+        }
+        if (ico && ahora - tMon > 95) { /* monedas que saltan desde abajo hasta la moneda del contador */
+          tMon = ahora;
+          const c = tacto.centro(ico);
+          tacto.moneda(c.x + (Math.random() - 0.5) * 220, c.y + 70 + Math.random() * 50, c.x, c.y, 0, null);
+        }
+        requestAnimationFrame(paso);
+      } else {
+        el.textContent = '+' + cifra(hasta);
+        el.classList.remove('bote'); void el.offsetWidth; el.classList.add('bote');
+        if (hasta > 0) {
+          this.sonido.tocar('compra', 1.1);
+          tacto.estallidoEn(el, COLORES.premio, fiesta ? 16 : 10, fiesta ? 1.3 : 1);
+        }
+      }
+    };
+    requestAnimationFrame(paso);
+  }
+}

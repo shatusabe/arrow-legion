@@ -1,0 +1,141 @@
+/* Los cinco arcos en 3D, hechos por código con formas redondeadas de joya: palas de madera pulida o
+   esmalte del color de ARCOS, anillas y remates de oro, gemas en cuenta y cuerda luminosa. Cada uno es
+   más vistoso que el anterior (rama → caza → largo → élfico → del alba).
+   - construirArco(i): THREE.Group con una malla por acabado (esmalte, oro, gema) y la cuerda. Es el
+     modelo del revelado y el que se fotografía para los iconos (campamento, victoria, HUD).
+   - geoArcoMano(i): el mismo arco, simplificado y fundido en UNA geometría con color por vértice,
+     para dibujarlo instanciado junto a cada soldado (1 llamada).
+   El arco está en el plano XY: palas hacia ±y, panza hacia −x, cuerda en +x. Mide ~1 de alto. */
+import * as THREE from 'three';
+import { ARCOS } from './arcos.js';
+import { Obra } from './diorama.js';
+import { joyas } from './joyero.js';
+
+const ORO = 0xFFC53A, ORO_CLARO = 0xFFE08A, ORO_OSC = 0xE9A93A;
+
+/* largo total, panza (cuánto se curva), punta (x de las puntas), r (grosor), rec (recurvado de las puntas). */
+const FORMA = [
+  { largo: 0.84, panza: 0.12, punta: 0.07, r: 0.032, rec: 0,    cuerpo: 0x9A6A3C, mango: 0xE8D2A6, gema: 0xFFB000, acento: 0xFFB000, cuerda: 0xFFF1D6 },
+  { largo: 0.92, panza: 0.14, punta: 0.08, r: 0.034, rec: 0,    cuerpo: 0x2FA84F, mango: 0x5A3A1E, gema: 0x2FE08A, acento: 0xFFD23A, cuerda: 0xC8FFD0 },
+  { largo: 1.08, panza: 0.15, punta: 0.09, r: 0.034, rec: 0,    cuerpo: 0x14BFC0, mango: 0xFFF8E7, gema: 0x33D6FF, acento: 0xFFFFFF, cuerda: 0xAFFBFF },
+  { largo: 1.04, panza: 0.17, punta: 0.07, r: 0.036, rec: 0.1,  cuerpo: 0x8C5BFF, mango: 0x2A1A6A, gema: 0xD06AFF, acento: 0x6FD8FF, cuerda: 0xE6D4FF },
+  { largo: 1.1,  panza: 0.18, punta: 0.08, r: 0.04,  rec: 0.12, cuerpo: 0xFFC53A, mango: 0xC2183A, gema: 0xFFB000, acento: 0xFF4FA8, cuerda: 0xFFF3A0 },
+];
+
+function forma(i) { return FORMA[Math.max(0, Math.min(FORMA.length - 1, i | 0))]; }
+export function colorCuerda(i) { return forma(i).cuerda; }
+
+function curvaArco(a) {
+  const H = a.largo / 2;
+  const x1 = a.rec > 0 ? a.punta + 0.02 : a.punta - (a.punta + a.panza) * 0.22;
+  const mitad = s => [
+    new THREE.Vector3(a.punta - a.rec, s * H, 0),
+    new THREE.Vector3(x1, s * H * 0.86, 0),
+    new THREE.Vector3(-a.panza * 0.55, s * H * 0.5, 0),
+    new THREE.Vector3(-a.panza, s * H * 0.17, 0),
+  ];
+  const pts = mitad(1);
+  pts.push(new THREE.Vector3(-a.panza, 0, 0));
+  const abajo = mitad(-1).reverse();
+  for (const p of abajo) pts.push(p);
+  return { curva: new THREE.CatmullRomCurve3(pts), x1 };
+}
+
+/* Coloca las piezas del arco i en las obras de destino T = {cuerpo, oro, gema, cuerda}.
+   fino = modelo de revelado (más caras y con flecha montada); si no, versión de mano. */
+function armar(i, T, fino) {
+  i = Math.max(0, Math.min(FORMA.length - 1, i | 0));
+  const a = FORMA[i], H = a.largo / 2, { curva, x1 } = curvaArco(a);
+  const seg = fino ? 40 : 14, rad = fino ? 10 : 5, es = fino ? 12 : 6, ea = fino ? 8 : 4;
+
+  /* palas: un tubo redondo (de oro macizo en el arco del alba) */
+  (i === 4 ? T.oro : T.cuerpo).pon(new THREE.TubeGeometry(curva, seg, a.r, rad, false), a.cuerpo, 0, 0, 0);
+
+  /* remates de las puntas */
+  for (const s of [-1, 1]) {
+    const px = a.punta - a.rec, py = s * H;
+    if (i === 0) T.cuerpo.bola(a.r * 1.35, 0xC9955A, px, py, 0, 1, es, ea);
+    else T.oro.bola(a.r * 1.55, ORO, px, py, 0, 1, es, ea);
+    if (i >= 3) { /* hoja de gema en cada punta */
+      T.gema.pon(new THREE.SphereGeometry(0.05, es, ea).scale(0.55, 1.9, 0.42), a.gema, px - 0.015, s * (H + 0.085), 0, 0, 0, s * 0.35);
+    }
+    if (i === 4) T.gema.pon(new THREE.SphereGeometry(0.035, es, ea).scale(0.6, 1.7, 0.45), a.acento, px - 0.075, s * (H + 0.03), 0, 0, 0, s * 0.9);
+  }
+
+  /* empuñadura con dos anillas */
+  T.cuerpo.pon(new THREE.CapsuleGeometry(a.r * 1.45, 0.13, 3, es), a.mango, -a.panza, 0, 0);
+  for (const s of [-1, 1]) {
+    T.oro.pon(new THREE.TorusGeometry(a.r * 1.6, a.r * 0.5, 5, es).rotateX(Math.PI / 2), i === 0 ? ORO_OSC : ORO, -a.panza, s * 0.095, 0);
+  }
+
+  /* gema central (del arco de caza en adelante), cada vez más gorda */
+  if (i >= 1) {
+    T.gema.pon(new THREE.SphereGeometry(a.r * (1.8 + 0.22 * i), es, ea).scale(1, 1.15, 1.15), a.gema, -a.panza, 0, 0);
+  }
+  /* sol del arco del alba: aro de oro con ocho rayos alrededor de la gema */
+  if (i === 4) {
+    T.oro.pon(new THREE.TorusGeometry(0.125, 0.016, 5, fino ? 20 : 10), ORO_CLARO, -a.panza, 0, 0);
+    for (let k = 0; k < 8; k++) {
+      const an = k / 8 * Math.PI * 2 + Math.PI / 8;
+      T.oro.pon(new THREE.SphereGeometry(0.022, 5, 3).scale(1, 2.4, 1), ORO, -a.panza + Math.cos(an) * 0.168, Math.sin(an) * 0.168, 0, 0, 0, an - Math.PI / 2);
+    }
+  }
+
+  /* cuentas a lo largo de las palas */
+  if (i === 1) {
+    for (const t of [0.3, 0.7]) { const p = curva.getPoint(t); T.oro.bola(a.r * 1.35, ORO, p.x, p.y, 0, 1, es, ea); }
+  } else if (i >= 2) {
+    const ts = i >= 3 ? [0.16, 0.3, 0.7, 0.84] : [0.27, 0.73];
+    for (let k = 0; k < ts.length; k++) {
+      const p = curva.getPoint(ts[k]);
+      T.gema.bola(a.r * 1.6, k % 2 ? a.acento : a.gema, p.x, p.y, 0, 1, es, ea);
+      for (const d of [-0.04, 0.04]) { const b = curva.getPoint(ts[k] + d); T.oro.bola(a.r * 1.25, ORO, b.x, b.y, 0, 1, es, ea); }
+    }
+  }
+
+  /* cuerda luminosa: de punta a punta (en los recurvos, de codo a codo) */
+  const sx = a.rec > 0 ? x1 : a.punta, sy = a.rec > 0 ? H * 0.86 : H, rc = fino ? 0.008 : 0.013;
+  T.cuerda.pon(new THREE.CylinderGeometry(rc, rc, sy * 2, 5, 1, true), a.cuerda, sx, 0, 0);
+
+  /* flecha montada, con la punta del color del arco (solo en el modelo de revelado) */
+  if (fino) {
+    const zf = a.r * 2.6, x0 = -a.panza - 0.22, color = ARCOS[i].color;
+    T.cuerda.bola(0.02, a.cuerda, sx, 0, 0, 1, 6, 4);
+    T.cuerpo.pon(new THREE.CylinderGeometry(0.012, 0.012, sx - x0, 6).rotateZ(Math.PI / 2), 0xFFF8E7, (sx + x0) / 2, 0, zf);
+    T.gema.pon(new THREE.SphereGeometry(0.036, 8, 5).scale(2.2, 1, 1), color, x0 - 0.03, 0, zf);
+    T.cuerpo.pon(new THREE.SphereGeometry(0.03, 6, 4).scale(1.9, 1, 0.3), color, sx - 0.07, 0, zf);
+    T.cuerpo.pon(new THREE.SphereGeometry(0.03, 6, 4).scale(1.9, 0.3, 1), color, sx - 0.07, 0, zf);
+  }
+}
+
+/* Modelo completo para el revelado y los iconos. Los materiales son los del joyero (siguen la calidad). */
+export function construirArco(i) {
+  const o = new Obra(), cu = new Obra();
+  armar(i, { cuerpo: o, oro: o.oro, gema: o.gema, cuerda: cu }, true);
+  const g = new THREE.Group();
+  for (const [clave, geo] of [['esmalte', o.unir()], ['oro', o.oro.unir()], ['gema', o.gema.unir()]]) {
+    if (!geo) continue;
+    const m = joyas.vestir(new THREE.Mesh(geo, joyas.mat(clave)), clave);
+    m.frustumCulled = false;
+    g.add(m);
+  }
+  const gc = cu.unir();
+  if (gc) {
+    const m = new THREE.Mesh(gc, new THREE.MeshBasicMaterial({ color: forma(i).cuerda, fog: false }));
+    m.frustumCulled = false;
+    g.add(m);
+  }
+  return g;
+}
+
+/* Versión de mano: una sola geometría con color por vértice (~400 triángulos). Con caché. */
+const enMano = [];
+export function geoArcoMano(i) {
+  i = Math.max(0, Math.min(FORMA.length - 1, i | 0));
+  if (!enMano[i]) {
+    const o = new Obra();
+    armar(i, { cuerpo: o, oro: o, gema: o, cuerda: o }, false);
+    enMano[i] = o.unir();
+  }
+  return enMano[i];
+}

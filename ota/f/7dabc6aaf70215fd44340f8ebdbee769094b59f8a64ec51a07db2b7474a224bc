@@ -1,0 +1,568 @@
+/* Añadidos de la vista que no tocan vista.js: se dibujan con sus mismos recursos (partículas, capas de
+   efectos, destellos, sombras, hordas de élite) y se llaman desde principal.js justo antes y después
+   de vista.dibujar.
+   - Calentamiento: vasijas-joya (2 mallas instanciadas) que salen del portal y estallan en monedas;
+     durante la calma inicial el portal late al fondo.
+   - Arma conseguida: lanza el revelado (revelado.js) y cada soldado lleva el arco nuevo a la vista.
+   - MINIJEFE: banderín de aviso, el capitán con barra de vida, marca en la barra de progreso, su
+     cofre de jefe y la lluvia de oro. Publica window.__juego.minijefe = {vida, vidaMax, nombre} | null.
+   - NOVEDADES (reglas.js): cartel con pictograma del estreno; puertas de pie ×2 (oro y ámbar) y −N
+     (rojas, con calavera y pinchos redondos) y lo que pasa al cruzarlas; polvareda de las hordas que
+     corren; casquete gris de la coraza y chispa gris del rebote; sombra de aviso del zigzag; «plop»
+     del slime que se parte; rugido y muescas de la barra del jefe por fases. */
+import * as THREE from 'three';
+import { ARCOS } from './arcos.js';
+import { CARRILES, MAX_MONSTRUOS, limitar } from './config.js';
+import { joyas, geoCajaRedonda, geoConoRedondo } from './joyero.js';
+import { Obra, Z_PORTAL, BOCA_ALTO } from './diorama.js';
+import { geoArcoMano } from './armas.js';
+import { geoCofre, geoRubies } from './juguete.js';
+import { REGLAS, zigzag, zigzagDestino } from './reglas.js';
+
+const MAX_VASIJAS = 8, MAX_ARCOS = 24, MAX_PORTON = 8;
+const ALTO = [0.98, 1.38, 2.0, 2.6];   /* alto dibujado de cada rango (como en vista.js) */
+const TALLA_MINI = 1.6;                /* el minijefe se dibuja 1,6 veces un élite (menos que el jefe final) */
+const T_COFRE = 0.75;                  /* lo que tarda en abrirse el cofre de jefe (como en enemigos.js) */
+const T_CALMA = 3.4;                   /* segundos de portal latiendo al empezar */
+const Z_OCULTO = Z_PORTAL - 1.2;       /* detrás de la boca del portal no se dibuja nada */
+const ENSANCHE = 0.35;                 /* como en vista.js: el bloque se dibuja algo más ancho */
+const EJE_Y = new THREE.Vector3(0, 1, 0);
+const Q_MANO = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -0.7, 0.22));
+const Q_PORTON = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.2, 0, 0));
+const C_ORO = new THREE.Color(0xFFE9A8), C_ROJO = new THREE.Color(0xFF6A7A), C_SOMBRA_E = new THREE.Color(0x56101E);
+const C_AVISO = new THREE.Color(0x5A1EB8);
+const MARCA_ROJA = 'radial-gradient(circle at 35% 30%,#FFD0D8,#E8123C 60%,#8E0828)';
+const MARCA_ORO = 'radial-gradient(circle at 35% 30%,#FFF6C2,#FFB000 60%,#C97400)';
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _c = new THREE.Color();
+const rnd = a => (Math.random() - 0.5) * 2 * a;
+
+function instancias(geo, clave, max, escena) {
+  const m = joyas.vestir(new THREE.InstancedMesh(geo, joyas.mat(clave), max), clave);
+  m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  escena.add(m);
+  return m;
+}
+
+/* Una unidad más en una Horda ya empezada, con escala libre por eje. */
+function posar(h, x, y, z, giro, sx, sy, sz, fase) {
+  const m = h.mallas[Math.floor((((fase % 1) + 1) % 1) * h.n) % h.n];
+  if (!m || m.count >= h.max) return;
+  _q.setFromAxisAngle(EJE_Y, giro);
+  _m.compose(_p.set(x, y, z), _q, _s.set(sx, sy, sz));
+  m.setMatrixAt(m.count++, _m);
+}
+
+/* Vasija-joya: ánfora panzuda de ámbar con peana, cerco, cuello y tapa de oro, y un tapón de rubí rosa. */
+function geoVasija() {
+  const o = new Obra(), V = (x, y) => new THREE.Vector2(x, y);
+  const perfil = [V(0.2, 0.06), V(0.4, 0.2), V(0.5, 0.46), V(0.44, 0.72), V(0.26, 0.9), V(0.3, 1.02)];
+  o.gema.pon(new THREE.LatheGeometry(perfil, 12), 0xFFB000, 0, 0, 0);
+  o.gema.pon(new THREE.SphereGeometry(0.19, 8, 5), 0xFF4FA8, 0, 1.14, 0);
+  o.oro.pon(new THREE.CylinderGeometry(0.24, 0.3, 0.1, 10), 0xE9A93A, 0, 0.05, 0);
+  o.oro.pon(new THREE.CylinderGeometry(0.3, 0.3, 0.05, 10), 0xFFC53A, 0, 1.02, 0);
+  o.oro.pon(new THREE.TorusGeometry(0.27, 0.05, 6, 12).rotateX(Math.PI / 2), 0xFFC53A, 0, 0.9, 0);
+  o.oro.pon(new THREE.TorusGeometry(0.5, 0.04, 6, 14).rotateX(Math.PI / 2), 0xFFE08A, 0, 0.46, 0);
+  return { gema: o.gema.unir(), oro: o.oro.unir() };
+}
+
+/* Banderín de aviso: vara de oro con pomos y paño rojo de cantos redondos. Origen en la vara. */
+function geoBanderin() {
+  const o = new Obra();
+  o.pon(new THREE.CapsuleGeometry(0.07, 1.9, 3, 8).rotateZ(Math.PI / 2), 0xFFC53A, 0, 0, 0);
+  for (const l of [-1, 1]) o.pon(new THREE.SphereGeometry(0.14, 8, 5), 0xFFE08A, l * 1.02, 0, 0);
+  o.pon(geoCajaRedonda(1.7, 2.0, 0.08, 0.04), 0xE8123C, 0, -1.05, 0);
+  o.pon(new THREE.SphereGeometry(0.85, 12, 6).scale(1, 0.5, 0.05), 0xE8123C, 0, -2.05, 0);
+  o.pon(geoCajaRedonda(1.7, 0.16, 0.1, 0.05), 0xFFC53A, 0, -0.2, 0.01);
+  return o.unir();
+}
+
+/* Puerta de pie (×2 o −N): dos postes y un dintel redondos con un cartel gordo entre ellos.
+   Buena: oro y ámbar con perlas. Mala: roja, con calavera y pinchos de punta roma. Origen en el suelo. */
+function geoPorton(malo) {
+  const o = new Obra(), A = malo ? 0x8E0828 : 0xFFC53A, B = malo ? 0xE8123C : 0xFFB000;
+  for (const l of [-1, 1]) o.pon(new THREE.CapsuleGeometry(0.12, 1.7, 3, 8), A, l * 1.0, 0.97, 0);
+  o.pon(new THREE.CapsuleGeometry(0.12, 2.0, 3, 8).rotateZ(Math.PI / 2), A, 0, 1.94, 0);
+  o.pon(geoCajaRedonda(1.76, 1.04, 0.16, 0.22), B, 0, 1.3, 0);
+  if (malo) {
+    for (const x of [-0.8, -0.45, 0.45, 0.8]) o.pon(geoConoRedondo(0.13, 0.38, 6), 0xFFF8E7, x, 2.22, 0);
+    o.bola(0.27, 0xFFF8E7, 0, 2.26, 0, 0.95);
+    for (const l of [-1, 1]) o.bola(0.075, 0x0B1240, l * 0.1, 2.28, 0.23);
+  } else {
+    o.bola(0.2, 0xFFF3C4, 0, 2.2, 0, 1.2);
+    for (const l of [-1, 1]) o.bola(0.13, 0xFFE08A, l * 1.0, 1.94, 0);
+  }
+  return o.unir();
+}
+
+/* Rótulo de una puerta de pie («×2», «−3»): letra gorda con borde de tinta sobre fondo transparente. */
+function texRotulo(texto, malo) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 144;
+  const g = c.getContext('2d');
+  g.font = '900 104px "Arial Rounded MT Bold","Arial Black","Trebuchet MS",sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  g.lineWidth = 22; g.strokeStyle = '#0B1240'; g.strokeText(texto, 128, 78);
+  g.fillStyle = malo ? '#FFF8E7' : '#FFF6C2'; g.fillText(texto, 128, 78);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export class Extras {
+  constructor(escena, vista, revelado) {
+    this.esc = escena; this.vista = vista; this.rev = revelado;
+    const sc = escena.escena, g = geoVasija();
+    this.sc = sc;
+    this.vGema = instancias(g.gema, 'gema', MAX_VASIJAS, sc);
+    this.vOro = instancias(g.oro, 'oro', MAX_VASIJAS, sc);
+    this.arcos = instancias(geoArcoMano(1), 'esmalte', MAX_ARCOS, sc);
+    this.arcoGeo = 1;
+    this.tBrillo = 0;
+
+    /* Minijefe: banderín, cofre de jefe, barra de vida (DOM) y marcas en la barra de progreso. */
+    this.banderin = joyas.vestir(new THREE.Mesh(geoBanderin(), joyas.mat('esmalte')), 'esmalte');
+    this.banderin.frustumCulled = false; this.banderin.visible = false;
+    this.cofre = joyas.vestir(new THREE.Mesh(geoCofre(), joyas.mat('cofre')), 'cofre');
+    this.cofre.add(joyas.vestir(new THREE.Mesh(geoRubies(), joyas.mat('rubi')), 'rubi'));
+    this.cofre.frustumCulled = false; this.cofre.visible = false;
+    sc.add(this.banderin, this.cofre);
+    this.barra = document.createElement('div');
+    this.barra.style.cssText = 'display:none;position:absolute;left:0;top:0;width:104px;margin:-24px 0 0 -52px;text-align:center;will-change:transform';
+    this.barra.innerHTML = '<div style="font-size:13px;line-height:1.3;white-space:nowrap;color:#FFD0D8;-webkit-text-stroke:4px #0B1240;paint-order:stroke fill"></div>'
+      + '<div class="tubo" style="height:12px"><div class="relleno" style="background:linear-gradient(180deg,#FF8AA0,#E8123C 55%,#9A0828)"></div></div>';
+    this.barraN = this.barra.firstChild;
+    this.barraR = this.barra.lastChild.firstChild;
+    const cont = document.getElementById('etiquetas');
+    if (cont) cont.appendChild(this.barra);
+    this.marcas = [];
+    this.simVisto = null;
+    this.aviso = null;        /* {carril, modelo, t} mientras cuelga el banderín */
+    this.nAvisos = 0; this.nCaidos = 0;
+    this.tAtaque = 0; this.lluvia = 0; this.gotas = 0;
+
+    /* Novedades: puertas de pie (una malla por tipo y un rótulo por texto), casquetes de coraza
+       (1 llamada, ~35 triángulos cada uno) y muescas de la barra del jefe por fases. */
+    this.pX2 = instancias(geoPorton(false), 'oro', MAX_PORTON, sc);
+    this.pMal = instancias(geoPorton(true), 'esmalte', MAX_PORTON, sc);
+    this.geoRot = new THREE.PlaneGeometry(1.5, 0.86).translate(0, 1.3, 0.1);
+    this.rotulos = new Map();
+    this.domos = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 7, 3, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0xAEB6CC, metalness: 0.7, roughness: 0.25 }), MAX_MONSTRUOS);
+    this.domos.count = 0; this.domos.frustumCulled = false; this.domos.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    sc.add(this.domos);
+    this.grupos = new Map();
+    this.muescas = [];
+    if (window.__juego) window.__juego.minijefe = null;
+  }
+
+  /* Nada de lo mío en pantalla (menús, portada, partida nueva). */
+  limpiar() {
+    this.vGema.count = 0; this.vOro.count = 0; this.arcos.count = 0;
+    this.pX2.count = 0; this.pMal.count = 0; this.domos.count = 0;
+    for (const r of this.rotulos.values()) r.count = 0;
+    this.banderin.visible = false; this.cofre.visible = false;
+    this.barra.style.display = 'none';
+    this.aviso = null; this.lluvia = 0;
+    if (window.__juego) window.__juego.minijefe = null;
+  }
+  reiniciar() { this.tBrillo = 0; this.tAtaque = 0; this.limpiar(); }
+
+  /* Partida nueva: marcas de minijefe en la barra de progreso y muescas de fase en la del jefe. */
+  estrenar(sim) {
+    this.simVisto = sim;
+    this.aviso = null; this.nAvisos = 0; this.nCaidos = 0; this.lluvia = 0; this.tAtaque = 0;
+    for (const m of this.marcas) m.remove();
+    for (const m of this.muescas) m.remove();
+    this.marcas = []; this.muescas = [];
+    const tubo = document.querySelector('#progreso .tubo');
+    if (tubo) for (const a of (sim.plan && sim.plan.avisos) || []) {
+      const i = document.createElement('i');
+      i.style.cssText = 'position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;box-sizing:border-box;border-radius:50%;border:2px solid #FFE27A;z-index:3;left:'
+        + (limitar(a.s / sim.largo, 0, 1) * 100).toFixed(1) + '%;background:' + MARCA_ROJA;
+      tubo.appendChild(i);
+      this.marcas.push(i);
+    }
+    const fs = sim.plan && sim.plan.jefe && sim.plan.jefe.fases, tuboJ = document.querySelector('#jefe .tubo');
+    if (fs && tuboJ) for (const corte of fs.cortes) {
+      const i = document.createElement('i');
+      i.className = 'muesca';
+      i.style.cssText = 'left:' + (corte * 100).toFixed(0) + '%;width:4px;margin-left:-2px;background:#FFF8E7;z-index:3';
+      tuboJ.appendChild(i);
+      this.muescas.push(i);
+    }
+  }
+
+  /* Antes de vista.dibujar: lee los eventos que la vista no conoce (ella los vacía después). */
+  antes(sim) {
+    if (sim !== this.simVisto) this.estrenar(sim);
+    const ev = sim.eventos, v = this.vista;
+    for (let i = Math.max(0, ev.length - 240); i < ev.length; i++) {
+      const x = ev[i];
+      if (x.t === 'vasija') this.romper(x);
+      else if (x.t === 'vasijaIda') v.nube(x.x, 0.6, -0.4, 1.2, 0.25, 0xFFF8E7, 0.6);
+      else if (x.t === 'baja' && x.cal && !x.choque) { /* monstruo flojo del calentamiento: más chispa */
+        v.flash(x.x, 0.8, x.z + 0.3, 2, 0.22, 0xFFE9A8);
+        for (let k = 0; k < 3; k++) v.chispas.soltar(x.x, 0.7, x.z, rnd(2.5), 2.5 + Math.random() * 3, rnd(2), 0.4, 0.13, k ? 0xFFD34D : 0xFFF8E7);
+      } else if (x.t === 'arco') { /* arma nueva: revelado en grande y manos encendidas */
+        this.tBrillo = 2.6;
+        try { this.rev.mostrar(x.arco); } catch (err) { console.warn('sin revelado del arma', err); }
+      } else if (x.t === 'minijefeAviso') this.avisar(x);
+      else if (x.t === 'minijefeGolpe') {
+        this.tAtaque = 0.35;
+        v.esc.sacudir(0.5);
+        v.sonar('roca', 1.2);
+        v.suelo.soltar(v.xd, 0.06, -0.6, 0.6, 1, 0.6, 3.6, 1, 3.6, 0.3, 0xF03A2E, 0.9);
+        v.estrella(v.xd, 1.3, -0.8, 2.2, 0.22, 0xFF7A6E);
+      } else if (x.t === 'minijefeMuere') this.caer(x);
+      else if (x.t === 'cofreJefe') this.botin(x);
+      else if (x.t === 'novedad') this.cartel(x);
+      else if (x.t === 'porton') this.cruzar(x);
+      else if (x.t === 'corren') { /* la horda echa a correr: polvareda de lado a lado del carril */
+        for (let k = 0; k < 6; k++) v.nube(x.x + rnd(1), 0.4, x.z + rnd(0.8), 1.4 + Math.random() * 0.6, 0.4, 0xE8D2A6, 0.5);
+        v.suelo.soltar(x.x, 0.06, x.z, 0.5, 1, 0.5, 3, 1, 3, 0.3, 0xF03A2E, 0.8);
+        v.sonar('golpazo', 1.4, 0.7);
+      } else if (x.t === 'rebote') { /* coraza: «clonc» y chispa gris (no le haces casi nada) */
+        for (let k = 0; k < 3; k++) v.chispas.soltar(x.x, 0.9, x.z + 0.2, rnd(3), 2.5 + Math.random() * 2.5, 2 + Math.random() * 3, 0.35, 0.13, 0xC8D0E8);
+        v.flash(x.x, 0.9, x.z + 0.4, 1.3, 0.14, 0xC8D0E8);
+        v.sonar('roca', 2.1, 0.45);
+      } else if (x.t === 'parte') { /* «plop»: el slime se divide */
+        const gordo = x.etapa > 1 ? 1.5 : 1;
+        v.nube(x.x, 0.7, x.z + 0.1, 2.2 * gordo, 0.3, 0x8CF5B8, 0.6);
+        v.suelo.soltar(x.x, 0.06, x.z, 0.4, 1, 0.4, 2.6 * gordo, 1, 2.6 * gordo, 0.3, 0x12B866, 0.9);
+        for (let k = 0; k < 8; k++) v.astillas.soltar(x.x, 0.6, x.z, rnd(5), 3 + Math.random() * 3, rnd(3), 0.6, 0.24, k % 2 ? 0x4FF0B0 : 0xFFF8E7);
+        v.sonar('baja', 0.55, 1.4);
+      } else if (x.t === 'jefeFase') this.rugir(x);
+    }
+  }
+
+  /* Cartel de la novedad: una o dos palabras en la placa, con su pictograma delante. */
+  cartel(x) {
+    const v = this.vista, R = REGLAS[x.clave] || {};
+    v.hud.anunciar(x.texto, x.color);
+    const el = v.hud.el.aTexto;
+    if (R.picto && el) {
+      el.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true" style="display:inline-block;width:.9em;height:.9em;margin-right:.18em;vertical-align:-.1em;overflow:visible">' + R.picto + '</svg>');
+    }
+    v.sonar('especial', 1.2);
+  }
+
+  /* El escuadrón cruza una puerta de pie. ×2: el número salta al doble con destello. −N: se encoge con humo. */
+  cruzar(x) {
+    const v = this.vista, xd = v.xd;
+    if (x.tipo === 'x2') {
+      v.flotarEn(xd, 3.2, 0, '×2', 'mia');
+      v.hud.destello('#FFB000');
+      v.columnas.soltar(xd, 0, 0, 2, 5, 2, 0.3, 8, 0.3, 0.5, 0xFFB000, 0.85);
+      v.suelo.soltar(xd, 0.06, 0, 0.6, 1, 0.6, 4.5, 1, 4.5, 0.4, 0xFFB000, 0.95);
+      for (let k = 0; k < 6; k++) {
+        const an = k / 6 * 6.283;
+        v.estrella(xd + Math.cos(an) * 1.7, 1.5 + Math.sin(an) * 0.9, 0.2, 0.9, 0.45, k % 2 ? 0xFFD34D : 0xFFF8E7, 1.5);
+      }
+      for (let k = 0; k < 14; k++) v.astillas.soltar(x.x + rnd(0.9), 1.6, -0.2, rnd(4), 3 + Math.random() * 4, rnd(3), 0.7, 0.24, k % 2 ? 0xFFB000 : 0xFFE9A8);
+      v.flash(xd, 1.6, 0.4, 5, 0.4, 0xFFF3C4);
+      v.zum = Math.max(v.zum, 0.4);
+      v.sonar('fanfarria', 1.2); v.sonar('puerta', 1.5);
+    } else {
+      if (x.n > 0) v.flotarEn(xd, 2.6, 0, '−' + x.n, 'roja');
+      for (let k = 0; k < 6; k++) v.nube(xd + rnd(1.2), 0.5 + Math.random() * 0.8, rnd(0.8), 1.4 + Math.random() * 0.8, 0.4 + Math.random() * 0.15, k % 2 ? 0x8A8FA8 : 0xC8D0E8, 0.8);
+      v.suelo.soltar(xd, 0.06, 0, 0.6, 1, 0.6, 3.6, 1, 3.6, 0.35, 0xF03A2E, 0.9);
+      for (let k = 0; k < 10; k++) v.astillas.soltar(x.x + rnd(0.9), 1.6, -0.2, rnd(4), 3 + Math.random() * 3, rnd(3), 0.6, 0.22, k % 2 ? 0xE8123C : 0x8E0828);
+      v.hud.destello('#E8123C');
+      v.esc.sacudir(0.35);
+      v.sonar('muerte'); v.sonar('opaco');
+    }
+  }
+
+  /* Cambio de fase del jefe final: ruge, destello y temblor; se vuelve al portal. */
+  rugir(x) {
+    const v = this.vista, R = REGLAS.fases;
+    v.hud.anunciar(R.cartel, R.color, 'Fase ' + (x.fase + 1));
+    v.hud.destello('#E8123C');
+    v.esc.sacudir(0.85);
+    v.suelo.soltar(x.x, 0.06, x.z, 0.8, 1, 0.8, 7, 1, 7, 0.5, 0xF03A2E, 0.95);
+    v.suelo.soltar(x.x, 0.07, x.z, 0.5, 1, 0.5, 4.5, 1, 4.5, 0.65, 0xFFB000, 0.9);
+    v.flash(x.x, 2.2, x.z + 0.8, 8, 0.5, 0xFFB0C8);
+    for (let k = 0; k < 8; k++) v.nube(x.x + rnd(2), 0.6 + Math.random(), x.z + rnd(1), 2 + Math.random(), 0.45, k % 2 ? 0xF03A2E : 0xFFB000, 0.8);
+    v.sonar('roca', 0.6); v.sonar('especial', 0.6);
+    try { if (v.jefe) v.tAtaque = v.accionJefe(['Attack02', 'Attack01'], true); } catch (err) { /* sin rugido animado */ }
+  }
+
+  /* Aviso (1,5 s antes de que baje): banderín en el portal, cartel corto y la marca de la barra late. */
+  avisar(x) {
+    const v = this.vista;
+    this.aviso = { carril: x.carril, modelo: x.modelo, t: 0 };
+    v.hud.anunciar('¡CAPITÁN!', '#E8123C', x.nombre);
+    v.hud.destello('#E8123C');
+    v.esc.sacudir(0.3);
+    v.sonar('roca', 0.8);
+    v.sonar('especial', 0.7);
+    const m = this.marcas[this.nAvisos++];
+    if (m) m.style.animation = 'late .35s ease-in-out infinite alternate';
+  }
+
+  /* El minijefe revienta: de la nube sale su cofre de jefe (lo dibuja capitan() mientras se abre). */
+  caer(x) {
+    const v = this.vista;
+    for (let k = 0; k < 24; k++) v.astillas.soltar(x.x + rnd(0.6), 1 + Math.random() * 1.5, x.z, rnd(6), 4 + Math.random() * 6, rnd(5), 0.8, 0.3, k % 3 ? 0xF03A2E : 0xFFD27A);
+    v.nube(x.x, 1.4, x.z + 0.2, 4.2, 0.4, 0xFFF8E7, 0.6);
+    v.suelo.soltar(x.x, 0.06, x.z, 0.5, 1, 0.5, 4.5, 1, 4.5, 0.4, 0xFFB000, 0.95);
+    v.flash(x.x, 1.8, x.z + 0.5, 6, 0.4, 0xFFF3C4);
+    for (let k = 0; k < 6; k++) {
+      const an = k / 6 * 6.283;
+      v.estrella(x.x + Math.cos(an) * 1.8, 1.8 + Math.sin(an) * 1.1, x.z + 0.2, 1.1, 0.45, k % 2 ? 0xFFD34D : 0xFFF8E7, 1.2);
+    }
+    v.esc.sacudir(0.6);
+    v.sonar('rompe', 0.8);
+    v.sonar('punado');
+    const m = this.marcas[this.nCaidos++];
+    if (m) { m.style.animation = ''; m.style.background = MARCA_ORO; }
+  }
+
+  /* El cofre de jefe se abre: celebración de Gran Premio, rayos, monedas y lluvia de oro.
+     Si el premio es un arco, la placa y el revelado 3D los pone el evento 'arco' de siempre. */
+  botin(x) {
+    const v = this.vista;
+    v.columnas.soltar(x.x, 0, x.z, 2, 5, 2, 0.3, 9, 0.3, 0.6, 0xFFB000, 0.9);
+    v.suelo.soltar(x.x, 0.06, x.z, 0.6, 1, 0.6, 5, 1, 5, 0.45, 0xFFB000, 0.95);
+    v.suelo.soltar(x.x, 0.07, x.z, 0.4, 1, 0.4, 3, 1, 3, 0.6, 0xFFF8E7, 0.9);
+    for (let k = 0; k < 14; k++) v.monedas.soltar(x.x, 1, x.z, rnd(4), 6 + Math.random() * 4, rnd(3) + 1, 1.1, 0.34);
+    for (let k = 0; k < 20; k++) v.astillas.soltar(x.x + rnd(0.5), 0.9, x.z, rnd(5), 4 + Math.random() * 5, rnd(4), 0.8, 0.28, k % 3 ? 0xFFD27A : 0xE8123C);
+    for (let k = 0; k < 8; k++) {
+      const an = k / 8 * 6.283;
+      v.estrella(x.x + Math.cos(an) * 2, 1.8 + Math.sin(an) * 1.2, x.z + 0.2, 1.1, 0.55, k % 2 ? 0xFFD34D : 0xFFF8E7, 1.6);
+    }
+    v.flash(x.x, 1.5, x.z + 0.5, 7, 0.5, 0xFFF3C4);
+    for (let k = 0; k < 4; k++) v.flash(x.x + rnd(1.4), 1 + Math.random() * 1.6, x.z + 0.3, 2, 0.3 + Math.random() * 0.3, k % 2 ? 0xFFB0C8 : 0xFFE9A8);
+    v.flotarEn(x.x, 2.6, x.z, '+' + Math.max(1, Math.round(x.oro)) + ' oro', 'ambar');
+    if (x.tropas) { v.hud.premio(x.texto, '¡Botín del capitán!'); v.hud.destello('#FFB000'); }
+    this.lluvia = 1.3;
+    v.esc.sacudir(0.45);
+    v.zum = Math.max(v.zum, 0.6);
+    v.sonar('cofre'); v.sonar('fanfarria', 1.1); v.sonar('punado', 1.2);
+  }
+
+  /* La vasija estalla: monedas, esquirlas de ámbar y rubí, anillo, estrella, destello y su número. */
+  romper(x) {
+    const v = this.vista;
+    for (let k = 0; k < 6; k++) v.monedas.soltar(x.x, 0.8, x.z, rnd(2.5), 4 + Math.random() * 3, 1 + rnd(2), 0.8, 0.3);
+    for (let k = 0; k < 12; k++) v.astillas.soltar(x.x + rnd(0.3), 0.6, x.z, rnd(4), 3 + Math.random() * 4, rnd(3), 0.7, 0.24, k % 3 ? 0xFFB000 : 0xFF4FA8);
+    v.suelo.soltar(x.x, 0.06, x.z, 0.4, 1, 0.4, 2.4, 1, 2.4, 0.3, 0xFFB000, 0.95);
+    v.estrella(x.x, 1.2, x.z, 1.6, 0.3, 0xFFD34D, 1.5);
+    v.flash(x.x, 1.0, x.z + 0.3, 3.2, 0.3, 0xFFF3C4);
+    v.flash(x.x + rnd(0.6), 1.4, x.z + 0.2, 1.5, 0.35, 0xFFB0C8);
+    v.flotarEn(x.x, 1.8, x.z, '+' + Math.max(1, Math.round(x.oro || 1)), 'ambar');
+    v.sonar('madera', 1.5);
+    v.sonar('moneda', 1.2);
+  }
+
+  /* Minijefe y calma inicial. Se llama dentro de despues(), antes de cerrar sombras y destellos. */
+  capitan(sim, dt) {
+    const v = this.vista, E = this.esc, t = v.t, D = v.destellos, k = sim.minijefe;
+    let horda = null;
+
+    /* Calma del arranque: el portal late al fondo hasta que entra a tiro el primer blanco. */
+    if (sim.fase === 'jugando' && sim.t < T_CALMA) {
+      const p = Math.pow(Math.abs(Math.sin(sim.t * 2.6)), 3), f = Math.min(1, (T_CALMA - sim.t) / 0.5);
+      D.poner(0, 3.2, Z_PORTAL + 1.2, (5 + 6 * p) * f, t * 0.3, C_ORO);
+      D.poner(0, BOCA_ALTO + 0.3, Z_PORTAL + 1, 4 * p * f, -t, C_ORO);
+    }
+
+    /* Banderín de aviso: cuelga del dintel sobre el carril hasta que el capitán sale por la boca. */
+    const a = this.aviso;
+    if (a) {
+      a.t += dt;
+      if (a.t > 7 || sim.fase !== 'jugando' || (k && k.vivo && k.z > Z_PORTAL + 3)) this.aviso = null;
+    }
+    this.banderin.visible = !!this.aviso;
+    if (this.aviso) {
+      const cae = Math.min(1, a.t / 0.3), x = CARRILES[a.carril], y = BOCA_ALTO - 0.25 + (1 - cae) * 2.5, z = Z_PORTAL + 0.9;
+      this.banderin.position.set(x, y, z);
+      this.banderin.rotation.z = Math.sin(t * 3) * 0.05;
+      D.poner(x, y - 1, z + 0.4, 3 * Math.pow(Math.abs(Math.sin(t * 5)), 2), t, C_ROJO);
+      const info = v.iElite[a.modelo - 2];
+      if (info) { /* su silueta, aplastada como un relieve sobre el paño */
+        const s = info.esc * Math.min(1.3 / Math.max(info.alto, 0.3), 0.7);
+        posar(info.h, x, y - 1.95, z + 0.1, 0, s, s, s * 0.08, 0.1);
+        horda = info.h;
+      }
+    }
+
+    /* El capitán: una instancia más de su modelo de élite, con barra de vida sobre la cabeza. */
+    let conBarra = false;
+    if (this.tAtaque > 0) this.tAtaque -= dt;
+    if (k && k.vivo && k.z > Z_OCULTO) {
+      const info = v.iElite[k.modelo - 2];
+      if (info) {
+        const g = k.golpeado / 0.12, bote = Math.abs(Math.sin(t * (k.plantado ? 2.2 : 4)));
+        const emb = Math.sin(Math.max(0, this.tAtaque) / 0.35 * Math.PI) * 0.9; /* embestida al golpear */
+        const s = info.esc * TALLA_MINI, alto = info.alto * TALLA_MINI;
+        const giro = k.z > -9 ? limitar((sim.esc.x - k.x) * 0.3, -0.9, 0.9) : 0;
+        const kx = 1 + g * 0.12 - (bote - 0.5) * 0.06;
+        posar(info.h, k.x, info.y + bote * 0.12, k.z + emb, giro, s * kx, s * (1 - g * 0.1 + (bote - 0.5) * 0.1), s * kx, t / info.dur);
+        horda = info.h;
+        v.sombra(k.x, k.z, 3.4, C_SOMBRA_E);
+        D.poner(k.x, info.y + alto * 1.05, k.z + 0.3, 1.2 * Math.pow(Math.max(0, Math.sin(t * 2.6)), 8) + g * 2.5, t * 1.5, C_ROJO);
+        const p = E.proyectar(k.x, info.y + alto + 0.7, k.z);
+        if (p) {
+          conBarra = true;
+          const y = Math.max(p.y, (v.hud.techo || 130) + 26);
+          this.barra.style.transform = 'translate(' + p.x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
+          this.barraR.style.transform = 'translateX(' + (limitar(k.vida / k.vidaMax, 0, 1) * 100 - 100).toFixed(1) + '%)';
+          if (this.barraN._t !== k.nombre) { this.barraN._t = k.nombre; this.barraN.textContent = k.nombre; }
+        }
+      }
+    }
+    if (horda) horda.acabar();
+    this.barra.style.display = conBarra ? 'block' : 'none';
+
+    /* Cofre de jefe: aparece con un «pop», tiembla cada vez más y se abre solo. */
+    const c = sim.cofreJefe;
+    this.cofre.visible = !!c;
+    if (c) {
+      const u = limitar(1 - c.t / T_COFRE, 0, 1);
+      const s = 1.7 * (u < 0.25 ? 1.2 * u / 0.25 : 1.2 - 0.2 * Math.min(1, (u - 0.25) / 0.2));
+      this.cofre.position.set(c.x, Math.abs(Math.sin(u * 9)) * 0.35, c.z);
+      this.cofre.rotation.z = Math.sin(t * 60) * 0.12 * u;
+      this.cofre.scale.set(s, s * (1 + 0.15 * u), s);
+      v.sombra(c.x, c.z, 3.2);
+      D.poner(c.x, 1.6, c.z + 0.9, 1.5 + 3 * u, t * 3, C_ORO);
+    }
+
+    /* Lluvia de oro del premio: cae sobre el escuadrón. */
+    if (this.lluvia > 0 && dt > 0) {
+      this.lluvia -= dt;
+      this.gotas += dt * 40;
+      while (this.gotas >= 1) {
+        this.gotas -= 1;
+        v.monedas.soltar(v.xd + rnd(3), 6 + Math.random() * 2, -1 + rnd(2.5), rnd(0.6), -2, rnd(0.6), 1.2, 0.34);
+      }
+      if (Math.random() < dt * 6) v.sonar('moneda', 1.3);
+    }
+
+    if (window.__juego) window.__juego.minijefe = k && k.vivo ? { vida: k.vida, vidaMax: k.vidaMax, nombre: k.nombre } : null;
+  }
+
+  /* Rótulo instanciado de un texto de puerta de pie (se crea la primera vez que hace falta). */
+  rotulo(texto, malo) {
+    let r = this.rotulos.get(texto);
+    if (!r) {
+      r = new THREE.InstancedMesh(this.geoRot, new THREE.MeshBasicMaterial({ map: texRotulo(texto, malo), alphaTest: 0.5 }), MAX_PORTON);
+      r.count = 0; r.frustumCulled = false; r.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.sc.add(r);
+      this.rotulos.set(texto, r);
+    }
+    return r;
+  }
+
+  /* Novedades que se dibujan cada fotograma: coraza, polvareda, aviso del zigzag y puertas de pie. */
+  novedades(sim, dt) {
+    const v = this.vista, D = v.destellos, t = v.t, grupos = this.grupos;
+    grupos.clear();
+    let n = 0, polvo = 0;
+    for (const m of sim.monstruos) {
+      if (!m.vivo || m.elite || m.z < Z_OCULTO) continue;
+      if (m.coraza && n < MAX_MONSTRUOS) { /* casquete gris sobre el caparazón */
+        const i = v.iHorda[m.modelo] || v.iHorda[0];
+        if (i) {
+          const s = m.talla || 1;
+          _m.makeScale(s, 0.6 * s, s).setPosition(m.x + m.ox * ENSANCHE, i.y + i.alto * 0.6 * s, m.z);
+          this.domos.setMatrixAt(n++, _m);
+        }
+      }
+      if (m.corre && !polvo && dt > 0 && Math.random() < dt * 0.5) { /* estela de polvo de las que corren */
+        polvo = 1;
+        v.nube(m.x, 0.3, m.z - 0.4, 0.9 + Math.random() * 0.4, 0.3, 0xE8D2A6, 0.4);
+      }
+      if (m.zdx && m.z < -9) {
+        const g = grupos.get(m.g);
+        if (!g) grupos.set(m.g, { m, z0: m.z, z1: m.z });
+        else { if (m.z < g.z0) g.z0 = m.z; if (m.z > g.z1) g.z1 = m.z; }
+      }
+    }
+    this.domos.count = n;
+    this.domos.instanceMatrix.needsUpdate = true;
+
+    /* Zigzag: una sombra que late en el carril al que va a pasar la horda (~1,3 s antes y mientras cruza). */
+    for (const g of grupos.values()) {
+      const edad = sim.t - g.m.zt0, dest = zigzagDestino(edad);
+      if ((zigzag(edad) > 0.5 ? 1 : 0) === dest) continue;
+      const x = g.m.cx + g.m.zdx * dest, pulso = 0.75 + 0.25 * Math.sin(t * 10);
+      for (let k = 0; k < 4; k++) v.sombra(x, g.z1 + (g.z0 - g.z1) * k / 3, 2.4 * pulso, C_AVISO);
+      D.poner(x, 0.4, g.z1 + 0.6, 2 * pulso, t * 2, C_ROJO);
+    }
+
+    /* Puertas de pie ×2 y −N (las ya cruzadas no están; las que se dejan pasar siguen bajando). */
+    this.pX2.count = 0; this.pMal.count = 0;
+    for (const r of this.rotulos.values()) r.count = 0;
+    let k = 0;
+    for (const p of sim.portones || []) {
+      if (!p.vivo || p.z < Z_OCULTO) continue;
+      const malo = p.tipo === 'menos', malla = malo ? this.pMal : this.pX2;
+      if (malla.count >= MAX_PORTON) continue;
+      const s = 1 + 0.04 * Math.sin(t * 5 + p.z * 0.5);
+      _m.compose(_p.set(p.x, 0, p.z), Q_PORTON, _s.set(s, s, s));
+      malla.setMatrixAt(malla.count++, _m);
+      const r = this.rotulo(malo ? '−' + p.valor : '×2', malo);
+      if (r.count < MAX_PORTON) r.setMatrixAt(r.count++, _m);
+      v.sombraOval(p.x, p.z - 0.1, 2.7, 1.0);
+      D.poner(p.x + 0.7, 2.0, p.z + 0.4, 1.5 * Math.pow(Math.max(0, Math.sin(t * 3 + (k++) * 1.9)), 8), t, malo ? C_ROJO : C_ORO);
+    }
+    this.pX2.instanceMatrix.needsUpdate = true;
+    this.pMal.instanceMatrix.needsUpdate = true;
+    for (const r of this.rotulos.values()) r.instanceMatrix.needsUpdate = true;
+  }
+
+  /* Después de vista.dibujar: vasijas, arcos en la mano, minijefe, novedades y sus destellos y sombras. */
+  despues(sim, dt) {
+    const v = this.vista, t = v.t, D = v.destellos;
+    let n = 0;
+    for (const o of sim.vasijas) {
+      if (!o.vivo || n >= MAX_VASIJAS || o.z < Z_OCULTO) continue; /* aún detrás de la boca del portal */
+      const b = Math.abs(Math.sin(t * 5 + o.k * 1.3));
+      _q.setFromAxisAngle(EJE_Y, t * 1.2 + o.k);
+      _m.compose(_p.set(o.x, b * 0.14, o.z), _q, _s.set(1.15 - b * 0.06, 1.15 + b * 0.12, 1.15 - b * 0.06));
+      this.vGema.setMatrixAt(n, _m);
+      this.vOro.setMatrixAt(n, _m);
+      n++;
+      v.sombra(o.x, o.z, 1.5);
+      D.poner(o.x + 0.3, 1.25, o.z + 0.45, 1.3 * Math.pow(Math.max(0, Math.sin(t * 3.2 + o.k * 2.1)), 6), t + o.k, C_ORO);
+    }
+    this.vGema.count = n; this.vGema.instanceMatrix.needsUpdate = true;
+    this.vOro.count = n; this.vOro.instanceMatrix.needsUpdate = true;
+
+    /* Arco en la mano (del arco de caza en adelante; el de rama es el que ya trae el modelo). */
+    const e = sim.esc;
+    let m = 0;
+    if (e.arco >= 1 && sim.fase === 'jugando') {
+      if (this.arcoGeo !== e.arco) { this.arcos.geometry = geoArcoMano(e.arco); this.arcoGeo = e.arco; }
+      this.tBrillo = Math.max(0, this.tBrillo - dt);
+      const color = _c.setHex(ARCOS[e.arco].color), enciende = Math.min(1, this.tBrillo);
+      for (let r = 3; r >= 0; r--) {
+        const A = ALTO[r], lista = v.sold[r];
+        for (let i = 0; i < lista.length; i++) {
+          const s = lista[i];
+          if (t < s.nace || m >= MAX_ARCOS) continue;
+          const x = v.xd + s.x + 0.3 * A, y = 0.62 * A, z = s.z - 0.12 * A, tam = A * 0.72;
+          _m.compose(_p.set(x, y, z), Q_MANO, _s.set(tam, tam, tam));
+          this.arcos.setMatrixAt(m++, _m);
+          /* destello del color del arco: fuerte al conseguirlo, después un guiño de vez en cuando */
+          const d = enciende * (0.8 + 0.4 * Math.sin(t * 12 + s.k)) + 0.6 * Math.pow(Math.max(0, Math.sin(t * 2 + s.k * 1.9)), 10);
+          if (m <= 12) D.poner(x - 0.1 * A, y, z + 0.12, d * A * 1.1, t * 2 + s.k, color);
+        }
+      }
+    }
+    this.arcos.count = m;
+    this.arcos.instanceMatrix.needsUpdate = true;
+
+    this.capitan(sim, dt);
+    this.novedades(sim, dt);
+
+    /* Las sombras y destellos añadidos entran en el mismo fotograma. */
+    v.sombras.count = v.nSombras;
+    v.sombras.instanceMatrix.needsUpdate = true;
+    if (v.sombras.instanceColor) v.sombras.instanceColor.needsUpdate = true;
+    D.acabar();
+  }
+}

@@ -1,0 +1,75 @@
+/* El escuadrón: posición, tamaño, poder y lo que gana o pierde. Sin dibujo. */
+import { ARCOS } from './arcos.js';
+import { LIMITE_X, MAX_VISTOS, limitar } from './config.js';
+
+export const VEL_LATERAL = 13;
+
+/* nCad y nDano cuentan los cofres de cadencia y de daño cogidos en la partida; turno y tEsp sirven para
+   etiquetar las flechas (rango de quien dispara, tiro de campeón). Ninguno de los cuatro toca las cuentas. */
+export function crearEscuadron(ini) {
+  return {
+    x: 0, tropas: ini.tropas, dano: ini.dano, cadencia: ini.cadencia, arco: ini.arco || 0, oroMult: ini.oroMult || 1, carga: 0, roce: 0,
+    nCad: 0, nDano: 0, turno: 0, tEsp: 0,
+  };
+}
+
+/* Radio del corro de arqueros (crece con la raíz del número de arqueros, con tope). */
+export function radioEscuadron(e) { return 0.3 + 0.24 * Math.sqrt(Math.min(e.tropas, MAX_VISTOS)); }
+
+/* Poder = arqueros × daño por flecha × flechas por segundo. */
+export function poderEscuadron(e) {
+  const a = ARCOS[e.arco];
+  return e.tropas * e.dano * a.dano * a.flechas * e.cadencia;
+}
+
+export function moverEscuadron(sim, dt) {
+  const e = sim.esc, m = VEL_LATERAL * dt;
+  const objetivo = limitar(sim.objetivoX, -LIMITE_X, LIMITE_X);
+  e.x += limitar(objetivo - e.x, -m, m);
+}
+
+/* sim.inmune > 0 = invulnerabilidad tras «seguir» (solo la pone revivir(); el piloto nunca la tiene). */
+export function perderArqueros(sim, n, x, z) {
+  const e = sim.esc;
+  if (sim.fase !== 'jugando' || e.tropas <= 0) return;
+  if (sim.inmune > 0) return;
+  n = Math.min(n, e.tropas);
+  e.tropas -= n;
+  sim.eventos.push({ t: 'pierde', x, z, n });
+  if (e.tropas <= 0) { sim.fase = 'derrota'; sim.eventos.push({ t: 'derrota' }); }
+}
+
+/* Daño de contacto de un monstruo de horda: una fracción de arquero que se acumula.
+   Una horda entera que llega se cobra los mismos arqueros que antes, aunque tenga muchos más monstruos. */
+export function rozar(sim, fraccion, x, z) {
+  if (sim.inmune > 0) return;
+  const e = sim.esc;
+  e.roce = (e.roce || 0) + fraccion;
+  const n = Math.floor(e.roce + 1e-9);
+  if (n > 0) { e.roce -= n; perderArqueros(sim, n, x, z); }
+}
+
+/* Aplica el premio de un cofre y devuelve el texto que se enseña. */
+export function aplicarPremio(sim, premio) {
+  const e = sim.esc, clase = premio ? premio.clase : 'tropa';
+  if (clase === 'arco' && e.arco < ARCOS.length - 1) {
+    e.arco++;
+    sim.eventos.push({ t: 'arco', arco: e.arco });
+    return ARCOS[e.arco].nombre;
+  }
+  if (clase === 'cadencia') {
+    e.cadencia *= 1.2;
+    e.nCad = (e.nCad || 0) + 1;
+    sim.eventos.push({ t: 'bonus', clase: 'cadencia', n: e.nCad });
+    return '+20% cadencia';
+  }
+  if (clase === 'tropa') {
+    const n = (premio && premio.cantidad) || 3;
+    e.tropas += n;
+    return '+' + n + ' arqueros';
+  }
+  e.dano *= 1.25;
+  e.nDano = (e.nDano || 0) + 1;
+  sim.eventos.push({ t: 'bonus', clase: 'dano', n: e.nDano });
+  return '+25% daño';
+}

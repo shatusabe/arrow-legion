@@ -1,0 +1,291 @@
+/* Interfaz de partida en HTML encima del canvas (acabado Joyero): contadores en cápsulas de cristal
+   (botan y cambian de color al subir o bajar), monedas que vuelan al contador, etiquetas pegadas al
+   mundo, números que saltan, anuncios en placa de gema, placa de premio «Gran Premio» (bombillas y
+   brillo dorado, ~1,2 s, sin parar el juego), destello, tutorial, botón y panel de pausa y carga.
+   Mientras hay minijefe vivo (window.__juego.minijefe, lo publica extras.js), el rótulo de la barra
+   de progreso dice «¡Capitán! Nombre» en lugar de «Oleada N %».
+   IDIOMAS: la vista y la simulación siguen escribiendo en español; todo lo que entra por aquí
+   (anuncios, placas, números con texto, nombre del jefe, carga) pasa por traducir() de textos.js.
+   Los menús viven en pantallas.js. */
+import { tacto } from './tacto.js';
+import { bombillas } from './granpremio.js';
+import { t, traducir, coma } from './textos.js';
+
+export function cifra(n) {
+  n = Math.ceil(n);
+  if (n >= 10000) return (n / 1000).toFixed(1).replace('.', coma()) + 'k';
+  return String(n);
+}
+
+export class Hud {
+  constructor() {
+    const $ = id => document.getElementById(id);
+    this.el = {
+      tropas: $('h-tropas'), oro: $('h-oro'), arco: $('h-arco'), arcoT: $('h-arcot') || $('h-arco'),
+      relleno: $('h-relleno'), nivel: $('h-nivel'), progreso: $('progreso'),
+      pTropas: $('h-ptropas'), pOro: $('h-poro'),
+      jefe: $('jefe'), jNombre: $('j-nombre'), jRelleno: $('j-relleno'), etiquetas: $('etiquetas'), flotantes: $('flotantes'),
+      anuncio: $('anuncio'), placa: $('a-placa'), aEncima: $('a-encima'), aTexto: $('a-texto'), aLuces: $('a-luces'),
+      destello: $('destello'), tutorial: $('tutorial'),
+      pausa: $('pausa'), bPausa: $('b-pausa'), zPregunta: $('z-pregunta'), zSonido: $('z-sonido'), zSonidoT: $('z-sonidot'),
+      carga: $('carga'), cRelleno: $('c-relleno'), cTexto: $('c-texto'),
+    };
+    this.pool = [];
+    this.usadas = 0;
+    this.tropasVistas = -1;
+    this.oroVisto = -1;
+    this.tOro = 0; this.tBote = 0; this.enVuelo = 0;
+    this.oroPos = null;             /* centro del contador de oro, dentro del marco */
+    this.miaX = 200; this.miaY = 600; /* dónde está el rótulo del escuadrón */
+    this.tCarga = 0;
+    this.conCapitan = false;        /* el rótulo de la barra está diciendo «¡Capitán!» */
+    this.nivLen = -1; this.nivAncho = -1; /* para ajustar la letra del rótulo de la barra */
+    /* Zona útil para los rótulos del mundo: por debajo del HUD de arriba y dentro del marco. */
+    this.techo = 130; this.ancho = 400; this.alto = 800; this.cuenta = 0;
+  }
+
+  texto(el, t) { if (el._t !== t) { el._t = t; el.textContent = t; } }
+  bote(el) { el.classList.remove('bote'); void el.offsetWidth; el.classList.add('bote'); }
+  /* Las barras se rellenan desplazando el relleno (transform), sin tocar el ancho. */
+  llenar(el, frac) {
+    const f = Math.max(0, Math.min(1, frac || 0));
+    el.style.transform = 'translateX(' + (f * 100 - 100).toFixed(1) + '%)';
+  }
+
+  carga(frac, texto) {
+    const c = this.el.carga;
+    clearTimeout(this.tCarga);
+    c.classList.remove('fuera');
+    c.style.display = 'flex';
+    this.llenar(this.el.cRelleno, frac);
+    this.texto(this.el.cTexto, traducir(texto || ''));
+  }
+  /* La pantalla de carga sale hacia arriba; no recibe toques mientras se va. */
+  ocultarCarga() {
+    const c = this.el.carga;
+    if (c.style.display === 'none') return;
+    clearTimeout(this.tCarga);
+    c.classList.add('fuera');
+    this.tCarga = setTimeout(() => { c.style.display = 'none'; c.classList.remove('fuera'); }, 320);
+  }
+
+  /* Monedas que vuelan desde (x, y) hasta el contador de oro; al llegar, el contador bota. */
+  moneda(x, y, n) {
+    const o = this.oroPos;
+    if (!o) { this.llega(); return; }
+    for (let i = 0; i < n; i++) {
+      this.enVuelo++;
+      tacto.moneda(x + (Math.random() - 0.5) * 30, y + (Math.random() - 0.5) * 20, o.x, o.y, i * 0.06, () => {
+        this.enVuelo = Math.max(0, this.enVuelo - 1);
+        this.llega();
+      });
+    }
+  }
+  llega() {
+    const ahora = performance.now();
+    if (ahora - this.tBote < 90) return;
+    this.tBote = ahora;
+    this.bote(this.el.oro);
+    if (this.el.pOro) tacto.animar(this.el.pOro, 'sube', 440);
+  }
+
+  /* El rótulo de la barra va en una línea: si el texto es largo (alemán, polaco) se reduce la letra. */
+  ajustarNivel(texto) {
+    const n = texto.length;
+    if (n === this.nivLen && this.ancho === this.nivAncho) return;
+    this.nivLen = n; this.nivAncho = this.ancho;
+    const fs = Math.max(8, (this.ancho - 60) / (0.6 * Math.max(1, n)));
+    this.el.nivel.style.fontSize = fs < 12 ? fs.toFixed(1) + 'px' : '';
+  }
+
+  actualizar(d) {
+    if (d.tropas !== this.tropasVistas) { /* el número cambia «a golpes» y la cápsula se enciende */
+      const antes = this.tropasVistas;
+      this.tropasVistas = d.tropas;
+      this.el.tropas.textContent = cifra(d.tropas);
+      this.bote(this.el.tropas);
+      if (antes >= 0 && this.el.pTropas) tacto.animar(this.el.pTropas, d.tropas > antes ? 'sube' : 'baja', 440);
+    }
+    const oro = Math.floor(d.oro);
+    if (oro !== this.oroVisto) {
+      const antes = this.oroVisto, ahora = performance.now();
+      this.oroVisto = oro;
+      this.el.oro.textContent = cifra(oro);
+      /* Las flechas solo matan lo que el escuadrón tiene delante: la moneda sale de ahí. */
+      if (antes >= 0 && oro > antes && ahora - this.tOro > 110 && this.enVuelo < 8) {
+        this.tOro = ahora;
+        const y = Math.max(this.techo + 40, this.miaY - this.alto * (0.16 + Math.random() * 0.22));
+        this.moneda(this.miaX, y, 1);
+      }
+    }
+    this.texto(this.el.arcoT, d.arco);
+    if (this.el.arco._c !== d.arcoColor) { /* la cápsula del arco es una gema de su color */
+      const primero = this.el.arco._c === undefined;
+      this.el.arco._c = d.arcoColor;
+      this.el.arco.style.setProperty('--c', d.arcoColor);
+      if (!primero) this.bote(this.el.arco);
+    }
+    this.llenar(this.el.relleno, d.progreso);
+    /* Con un capitán (minijefe) vivo, el rótulo de la barra lo dice; al caer vuelve «Oleada N %». */
+    const k = window.__juego && window.__juego.minijefe;
+    const capitan = !!(k && k.nombre);
+    const rotulo = capitan ? t('hud.capitan', { nombre: traducir(k.nombre) }) : d.nivel;
+    this.ajustarNivel(rotulo);
+    this.texto(this.el.nivel, rotulo);
+    if (capitan !== this.conCapitan) {
+      this.conCapitan = capitan;
+      this.el.nivel.style.color = capitan ? '#FFD0D8' : '';
+      this.bote(this.el.nivel);
+    }
+  }
+
+  jefe(frac, nombre) {
+    if (frac < 0) {
+      if (this.el.jefe._v) {
+        this.el.jefe._v = false; this.el.jefe.style.display = 'none'; this.cuenta = 0;
+        if (this.el.progreso) this.el.progreso.classList.remove('jefe');
+      }
+      return;
+    }
+    if (!this.el.jefe._v) {
+      this.el.jefe._v = true; this.el.jefe.style.display = 'block'; this.cuenta = 0;
+      if (this.el.progreso) this.el.progreso.classList.add('jefe');
+    }
+    this.texto(this.el.jNombre, traducir(nombre));
+    this.llenar(this.el.jRelleno, frac);
+  }
+
+  /* Mide dónde acaba el HUD de arriba (cápsulas, barra, arco y, si está, la barra del jefe) y dónde
+     está el contador de oro. */
+  medir() {
+    const c = this.el.etiquetas.getBoundingClientRect();
+    if (!c.width || !c.height) return;
+    this.ancho = c.width; this.alto = c.height;
+    let abajo = this.el.arco.getBoundingClientRect().bottom - c.top;
+    if (this.el.jefe._v) abajo = Math.max(abajo, this.el.jefe.getBoundingClientRect().bottom - c.top);
+    if (abajo > 0 && abajo < c.height * 0.5) this.techo = abajo + 6;
+    if (this.el.pOro) {
+      const r = this.el.pOro.getBoundingClientRect();
+      if (r.width) this.oroPos = { x: r.left - c.left + r.width / 2, y: r.top - c.top + r.height / 2 };
+    }
+  }
+
+  /* Etiquetas pegadas a cosas del mundo: comenzar(), etiqueta() por cada una, terminar(). */
+  comenzar() {
+    this.usadas = 0;
+    if (this.cuenta-- <= 0) { this.cuenta = 30; this.medir(); }
+  }
+  etiqueta(x, y, texto, clase) {
+    /* Ningún rótulo del mundo se dibuja sobre el HUD de arriba: los del jefe y la tropa se bajan o se
+       meten en pantalla; los demás (élites y cofres lejanos) se ocultan hasta que bajan. */
+    const pegada = clase === 'mia' || clase === 'jefe';
+    const mitad = clase === 'jefe' ? 24 : clase === 'mia' ? 20 : 17;
+    if (y - mitad < this.techo) {
+      if (!pegada) return;
+      y = this.techo + mitad;
+    }
+    if (pegada) {
+      y = Math.min(y, this.alto - mitad - 6);
+      x = Math.max(36, Math.min(this.ancho - 36, x));
+    }
+    if (clase === 'mia') { this.miaX = x; this.miaY = y; }
+    let e = this.pool[this.usadas];
+    if (!e) {
+      if (this.pool.length >= 12) return;
+      e = document.createElement('div');
+      this.el.etiquetas.appendChild(e);
+      this.pool.push(e);
+    }
+    this.usadas++;
+    if (e._c !== clase) { e._c = clase; e.className = 'etq ' + clase; }
+    this.texto(e, texto);
+    e.style.display = 'block';
+    e.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
+  }
+  terminar() { for (let i = this.usadas; i < this.pool.length; i++) this.pool[i].style.display = 'none'; }
+
+  flotar(x, y, texto, clase) {
+    const c = this.el.flotantes;
+    if (c.childElementCount > 14) return;
+    y = Math.max(y, this.techo + 70); /* el número sube al animarse: que no acabe encima del HUD */
+    x = Math.max(40, Math.min(this.ancho - 40, x));
+    const e = document.createElement('div');
+    e.className = 'flota ' + (clase || '');
+    e.textContent = traducir(texto);
+    e.style.left = x + 'px'; e.style.top = y + 'px';
+    e.addEventListener('animationend', () => e.remove());
+    c.appendChild(e);
+    /* El rótulo ámbar es el premio de un cofre: su oro vuela de ahí al contador. */
+    if (clase === 'ambar') this.moneda(x, y, 4);
+  }
+
+  /* Cinta pequeña de encima de la placa: va en una línea, así que si es larga se le baja la letra. */
+  encima(texto) {
+    const e = this.el.aEncima, s = traducir(texto || '');
+    e.textContent = s;
+    e.style.fontSize = s.length > 20 ? Math.max(11, Math.floor(17 * 20 / s.length)) + 'px' : '';
+  }
+
+  /* Placa de gema en mitad de la pantalla; `encima` es una cinta pequeña opcional sobre ella.
+     El color tiñe la gema (el texto va siempre en crema con borde de tinta). */
+  anunciar(texto, color, encima) {
+    const e = this.el.anuncio;
+    this.encima(encima);
+    this.el.aTexto.textContent = traducir(texto);
+    let c = color || '#14BFC0';
+    if (/^#fff8e7$/i.test(c)) c = encima ? '#FFB000' : '#14BFC0';
+    if (this.el.placa) {
+      this.el.placa.classList.remove('granpremio');
+      this.el.placa.style.setProperty('--c', c);
+    }
+    e.classList.remove('sale', 'premio'); void e.offsetWidth; e.classList.add('sale');
+  }
+
+  /* Momento de premio (arma nueva, ascenso a campeón o leyenda): la misma placa con el tema
+     «Gran Premio» (marquesina de bombillas y brillo dorado) durante ~1,2 s. No para la partida. */
+  premio(texto, encima) {
+    const e = this.el.anuncio, p = this.el.placa;
+    this.encima(encima);
+    this.el.aTexto.textContent = traducir(texto);
+    e.classList.remove('sale', 'premio');
+    if (p) {
+      p.classList.add('granpremio');
+      bombillas(this.el.aLuces, { paso: 17, radio: 25 });
+    }
+    void e.offsetWidth;
+    e.classList.add('premio');
+  }
+
+  destello(color) {
+    const e = this.el.destello;
+    e.style.background = color;
+    e.classList.remove('sale'); void e.offsetWidth; e.classList.add('sale');
+  }
+
+  tutorial(si) { this.el.tutorial.style.display = si ? 'flex' : 'none'; }
+
+  /* Panel de pausa: al abrirse o cerrarse vuelve siempre a la vista de opciones (sin confirmación). */
+  pausa(si) {
+    const p = this.el.pausa;
+    if (!p) return;
+    p.classList.remove('duda');
+    p.classList.toggle('vista', !!si);
+  }
+  /* Confirmación dentro del panel: con texto enseña la pregunta (Sí / No); sin texto, las opciones. */
+  confirmar(texto) {
+    const p = this.el.pausa;
+    if (!p) return;
+    if (texto && this.el.zPregunta) this.texto(this.el.zPregunta, texto);
+    p.classList.toggle('duda', !!texto);
+  }
+  /* Botón de pausa de arriba: solo se ve con la partida en marcha. */
+  botonPausa(si) { if (this.el.bPausa) this.el.bPausa.classList.toggle('vista', !!si); }
+  /* Interruptor de sonido del panel de pausa. */
+  sonidoPausa(mudo) {
+    const b = this.el.zSonido;
+    if (!b) return;
+    b.classList.toggle('mudo', !!mudo);
+    b.setAttribute('aria-pressed', mudo ? 'false' : 'true');
+    if (this.el.zSonidoT) this.texto(this.el.zSonidoT, t(mudo ? 'pausa.sonidoNo' : 'pausa.sonidoSi'));
+  }
+}

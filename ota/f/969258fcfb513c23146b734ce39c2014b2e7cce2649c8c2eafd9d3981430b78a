@@ -1,0 +1,1313 @@
+/* Dibuja el estado de la simulación sobre un escenario fijo: hordas, escuadrón por rangos plantado en
+   su sitio, objetos de carril que bajan desde el portal, flechas con el disparo propio de cada arco,
+   jefe y efectos. Los rangos (recluta, veterano, campeón, leyenda) son solo dibujo: la simulación
+   sigue contando arqueros.
+   Piezas de carril con acabado de joyero (joyero.js): puertas como píldoras de zafiro pulido con marco
+   de oro redondo y un brillo que las recorre, cofres de oro con rubíes, barriles de aros dorados,
+   monedas de oro y esquirlas de gema, y destellos en estrella instanciados (1 llamada).
+   Personajes en Joyero (juguete.js y equipo.js): monstruos con brillo de gema de su especie y borde
+   coral, reclutas con hebillas doradas, veteranos con casco y banderín con gemas, campeones y leyendas
+   con armadura de oro pulido y destello de rango, y jefes con gemas que se encienden a cada golpe.
+   Los materiales de los personajes siguen la calidad alta/ligera (se cambian solos si cambia). */
+import * as THREE from 'three';
+import { Horda } from './modelos.js';
+import { cocerLejano } from './lod.js';
+import { ARCOS } from './arcos.js';
+import { ALTURA_VUELO } from './niveles.js';
+import { MAX_MONSTRUOS, VEL_AVANCE, MEDIA_CALZADA, ANCHO_CARRIL, Z_FUERA, RADIO_BARRIL, limitar } from './config.js';
+import { radioEscuadron } from './escuadron.js';
+import { RANGOS, rangosDe } from './rangos.js';
+import { Z_PORTAL } from './escena.js';
+import { Obra, puntosBrillo } from './diorama.js';
+import { Particulas } from './particulas.js';
+import { Capa, geoSuelo, geoCartel, geoHaz, geoColumna, texPunto, texAnillo, texHaz, texColumna, texEstrella, texNube } from './fx.js';
+import { medirCabeza, geoEquipoRecluta, geoEquipoVeterano, geoEstandarte } from './equipo.js';
+import { texPuerta } from './texturas.js';
+import {
+  matPersonaje, matArmadura, gemaDe, geoGemasJefe, matGemaJefe, vestir, texSombraJuguete,
+  geoFlecha, geoEstrella, geoCofre, geoRubies, geoBarril, geoMoneda, geoChip,
+} from './juguete.js';
+import { joyas, Destellos, texDestello, texBarrido } from './joyero.js';
+import { cifra } from './hud.js';
+
+const MAX_SOMBRAS = 400, MAX_MORIBUNDOS = 100, MAX_PANEL = 28, MAX_MARCOS = 56;
+const MAX_F = 480;          /* instancias de flecha (las del arco élfico se dibujan de tres en tres) */
+const MAX_DESTELLOS = 128, MAX_FLASHES = 40;
+const ANCHO_HORDA = 1.2;    /* ancho en metros con el que se dibuja un monstruo de horda */
+const ENSANCHE = 0.35;      /* el bloque se dibuja un 35 % más ancho que en la simulación (solo aspecto) */
+/* Nivel de detalle de la horda. Con detalle completo solo se dibujan los monstruos más cercanos: los
+   que caben en TRIS_CERCA triángulos y nunca más allá de Z_LOD (la mitad de la calzada del lado del
+   portal siempre va simplificada). El resto usa la geometría de lod.js (≤ TRIS_LEJOS triángulos). */
+const Z_LOD = -20;
+const TRIS_CERCA = 84000, TRIS_LEJOS = 220;
+const CERCA_TOPE = 72, CERCA_MORIB = 24;
+const Z_OCULTO = Z_PORTAL - 1.2;   /* detrás de la boca del portal no se ve nada: no se dibuja */
+/* Puerta de tropa: píldora de zafiro (1,96 × 0,84 m) dentro de un aro de oro redondo, algo echada
+   hacia atrás para mirar a la cámara, sobre dos patas y una peana. El «+N» va en un plano por delante. */
+const CARTEL_INCL = 0.2;
+const CARA_ANCHO = 1.7, CARA_ALTO = 0.71, CARA_Y = 0.8;
+const PILDORA_R = 0.42, PILDORA_M = 0.56;   /* radio de los extremos y media longitud del tramo recto */
+const T_SALTO = 0.26;       /* lo que dura el salto con giro del cartel recién cogido */
+const T_GOLPE = 0.18;       /* lo que dura el aplastamiento de un monstruo al recibir un flechazo */
+const COLOR_ZAFIRO = new THREE.Color(0x1746F0), COLOR_AGUA = new THREE.Color(0x0A9BE8);
+const C_HIELO = new THREE.Color(0xDFF6FF), C_ORO = new THREE.Color(0xFFE9A8), C_ROSA = new THREE.Color(0xFFB0C8);
+/* Sombras de mancha teñidas: de un vistazo, turquesa bajo los míos y granate bajo los monstruos. */
+const SOMBRA = new THREE.Color(0x24160E), SOMBRA_MIA = new THREE.Color(0x064E5C), SOMBRA_ENEMIGA = new THREE.Color(0x56101E);
+const MARGEN_BORDE = 0.35;
+const ANDAR = ['WalkFWD', 'Walk', 'WalkFront', 'RunFWD', 'Run', 'IdleBattle'];
+const CONFETI = [0x14BFC0, 0xFFB000, 0xFFF8E7, 0xF03A2E, 0xEFD772];
+const CONFETI_CARTEL = [0x1E5BFF, 0x7FC8FF, 0xFFFFFF, 0x14BFC0, 0xFFD34D];
+const HUMO_BARRIL = [0xFFB000, 0xF03A2E, 0xFFF8E7];
+
+/* Cómo se dibuja cada rango: alto en metros, hueco que ocupa en la formación y tamaño de sus flechas.
+   Como mucho se dibujan TOPE_RANGO soldados de cada uno (9 reclutas, 4 veteranos, 4 campeones, 3 leyendas). */
+const TOPE_RANGO = [9, 4, 4, 3];
+const VIS = [
+  { alto: 0.98, pie: 0.27, sep: 0.5,  porFila: 5, fondo: 0.46, sombra: 0.8,  flecha: 1,   color: 0x14BFC0 },
+  { alto: 1.38, pie: 0.36, sep: 0.74, porFila: 4, fondo: 0.72, sombra: 1.15, flecha: 1.2, color: 0x7FF3F0 },
+  { alto: 2.0,  pie: 0.5,  sep: 1.0,  porFila: 3, fondo: 0.95, sombra: 1.7,  flecha: 1.5, color: 0xFFB000 },
+  { alto: 2.6,  pie: 0.62, sep: 1.3,  porFila: 3, fondo: 1.15, sombra: 2.2,  flecha: 1.8, color: 0xFFF8E7 },
+];
+const T_FUSION = 0.32;      /* lo que tardan en juntarse los soldados que ascienden */
+
+/* El disparo de cada arco (mismo orden que ARCOS): color de la flecha y de su estela, ancho y cola de la
+   estela, brillo de la punta, chispas que suelta en vuelo, tamaño del destello y de la onda al pegar, y
+   tono del silbido. rayo = deja un rayo; abanico = sale en ráfaga de tres; lluvia = cae luz dorada donde pega. */
+const ESTILOS = [
+  { flecha: 0xD9A05A, estela: 0xFFF1D6, alfa: 0.5,  ancho: 0.2,  cola: 1.4, punta: 0,    brasa: 0,   chispa: 0xFFE08A, nChispa: 1, flash: 0.55, onda: 0,   tono: 1.0 },
+  { flecha: 0x5FE07E, estela: 0x2FA84F, alfa: 0.7,  ancho: 0.3,  cola: 2.4, punta: 0.12, brasa: 0.5, chispa: 0x8CF0A0, nChispa: 2, flash: 0.7,  onda: 0,   tono: 1.15 },
+  { flecha: 0x9FF8F6, estela: 0x14BFC0, alfa: 0.8,  ancho: 0.34, cola: 3.2, punta: 0.2,  brasa: 0,   chispa: 0x7FF3F0, nChispa: 2, flash: 0.85, onda: 1.0, tono: 0.88, rayo: true },
+  { flecha: 0xD2B8FF, estela: 0x8C5BFF, alfa: 0.85, ancho: 0.4,  cola: 3.2, punta: 0.25, brasa: 0.6, chispa: 0xC9A8FF, nChispa: 3, flash: 0.95, onda: 1.2, tono: 1.32, abanico: true },
+  { flecha: 0xFFE27A, estela: 0xFFB000, alfa: 0.95, ancho: 0.5,  cola: 4.0, punta: 0.35, brasa: 1.0, chispa: 0xFFE08A, nChispa: 3, flash: 1.15, onda: 1.5, tono: 0.76, lluvia: true },
+];
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _eje = new THREE.Vector3(0, 1, 0), _c = new THREE.Color(), _cd = new THREE.Color();
+const rnd = a => (Math.random() - 0.5) * 2 * a;
+const colorCss = n => '#' + n.toString(16).padStart(6, '0');
+
+function instancias(geo, mat, max, escena) {
+  const m = new THREE.InstancedMesh(geo, mat, max);
+  m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  m.userData.max = max;
+  escena.add(m);
+  return m;
+}
+
+/* Como Horda.poner, pero con aplastamiento: sxz = escala en planta, sy = escala en alto. */
+function blando(h, x, y, z, giroY, sxz, sy, fase) {
+  const m = h.mallas[Math.floor((((fase % 1) + 1) % 1) * h.n) % h.n];
+  if (!m || m.count >= h.max) return;
+  _q.setFromAxisAngle(_eje, giroY);
+  _m.compose(_p.set(x, y, z), _q, _s.set(sxz, sy, sxz));
+  m.setMatrixAt(m.count++, _m);
+}
+
+/* Marco de la puerta: aro de oro redondo con forma de píldora (dos medios toros y dos tubos), dos
+   patas y una peana abombada. Origen en el suelo, de cara a +z. ~300 triángulos. */
+function geoMarcoCartel() {
+  const o = new Obra(), ORO = 0xFFC53A, ORO_OSC = 0xE9A93A;
+  const R = PILDORA_R + 0.04, T = 0.075;
+  for (const l of [-1, 1]) {
+    o.pon(new THREE.TorusGeometry(R, T, 6, 8, Math.PI).rotateZ(-l * Math.PI / 2).translate(l * PILDORA_M, CARA_Y, 0).rotateX(-CARTEL_INCL), ORO, 0, 0, 0);
+    o.pon(new THREE.CylinderGeometry(T, T, PILDORA_M * 2, 6, 1, true).rotateZ(Math.PI / 2).translate(0, CARA_Y + l * R, 0).rotateX(-CARTEL_INCL), ORO, 0, 0, 0);
+    o.pon(new THREE.CylinderGeometry(0.07, 0.09, 0.36, 6, 1, true).translate(l * 0.6, 0.2, -0.04).rotateX(-CARTEL_INCL), ORO_OSC, 0, 0, 0);
+  }
+  o.pon(new THREE.CapsuleGeometry(0.12, 1.5, 3, 8).rotateZ(Math.PI / 2).scale(1, 0.6, 1.6), ORO_OSC, 0, 0.07, -0.05);
+  return o.unir();
+}
+
+/* Placa de la puerta: cabujón alargado (cápsula achatada), toda curva para que el reflejo se deslice. */
+function geoPlaca() {
+  return new THREE.CapsuleGeometry(PILDORA_R, PILDORA_M * 2, 5, 12).rotateZ(Math.PI / 2).scale(1, 1, 0.3)
+    .translate(0, CARA_Y, 0).rotateX(-CARTEL_INCL);
+}
+
+/* Plano con forma de píldora por delante de la placa, para el brillo que pasa (sus UV son x, y). */
+function geoBrilloPlaca() {
+  const f = new THREE.Shape(), r = PILDORA_R - 0.03;
+  f.absarc(PILDORA_M, 0, r, -Math.PI / 2, Math.PI / 2, false);
+  f.absarc(-PILDORA_M, 0, r, Math.PI / 2, Math.PI * 1.5, false);
+  f.closePath();
+  return new THREE.ShapeGeometry(f, 6).translate(0, CARA_Y, 0.15).rotateX(-CARTEL_INCL);
+}
+
+export class Vista {
+  constructor(esc, hud, sonido) {
+    this.esc = esc; this.hud = hud; this.sonido = sonido || null;
+    const sc = esc.escena;
+    const matJ = esc.matJuguete || new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.matJ = matJ;   /* acabado de juguete: solo para la tela del equipo de los soldados */
+    this.sombras = instancias(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: texSombraJuguete(), transparent: true, depthWrite: false }), MAX_SOMBRAS, sc);
+    for (let i = 0; i < MAX_SOMBRAS; i++) this.sombras.setColorAt(i, SOMBRA);
+    /* Flechas redondeadas con color por instancia (cada arco y rango, el suyo). */
+    this.flechas = instancias(geoFlecha(), new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true }), MAX_F, sc);
+    _c.set(0xffffff);
+    for (let i = 0; i < MAX_F; i++) this.flechas.setColorAt(i, _c);
+    /* Capas de efectos con color y transparencia por instancia (ver fx.js). */
+    this.suelo = new Capa(geoSuelo(), texAnillo(), 96, sc, 0.6);        /* anillos gordos: auras y ondas */
+    this.haces = new Capa(geoHaz(), texHaz(), 440, sc, 0.6);            /* estelas y rayos */
+    this.columnas = new Capa(geoColumna(), texColumna(), 40, sc, 0.55); /* columnas de caramelo */
+    this.nubes = new Capa(geoCartel(), texNube(), 48, sc, 0.9);         /* nubecitas redondas */
+    this.brillos = new Capa(geoCartel(), texPunto(), 280, sc, 0.8);     /* bolitas: puntas y manos encendidas */
+    this.estrellas = new Capa(geoCartel(), texEstrella(), 120, sc, 0.9);/* estrellas de impacto y de premio */
+    this.capas = [this.suelo, this.haces, this.columnas, this.nubes, this.brillos, this.estrellas];
+    /* Destellos en estrella de cuatro puntas: una sola malla instanciada aditiva. */
+    this.destellos = new Destellos(MAX_DESTELLOS, texDestello(), sc);
+    this.flashes = [];      /* destellos efímeros: {x, y, z, tam, dur, color, t} */
+    this.puntos = puntosBrillo();
+    /* Puertas: aro de oro y placa de zafiro instanciados (comparten matriz), el brillo que pasa, y una
+       cara con el «+N» por cada valor que haya en pantalla. */
+    this.marcos = joyas.vestir(instancias(geoMarcoCartel(), joyas.mat('oro'), MAX_MARCOS, sc), 'oro');
+    this.placas = joyas.vestir(instancias(geoPlaca(), joyas.mat('zafiro'), MAX_MARCOS, sc), 'zafiro');
+    for (let i = 0; i < MAX_MARCOS; i++) this.placas.setColorAt(i, COLOR_ZAFIRO);
+    this.tBarrido = texBarrido();
+    this.tBarrido.repeat.set(0.35 / ((PILDORA_M + PILDORA_R) * 2), 1 / (PILDORA_R * 2));
+    this.tBarrido.offset.set(0, 0.5);
+    this.barrido = instancias(geoBrilloPlaca(), new THREE.MeshBasicMaterial({
+      map: this.tBarrido, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    }), MAX_MARCOS, sc);
+    this.barrido.renderOrder = 4;
+    this.geoCara = new THREE.PlaneGeometry(CARA_ANCHO, CARA_ALTO).translate(0, CARA_Y, 0.14).rotateX(-CARTEL_INCL);
+    this.paneles = new Map();
+    this.nMarcos = 0;
+    this.saltos = [];       /* carteles recién cogidos: saltan girando y revientan en confeti */
+    /* Partículas: monedas de oro, esquirlas de gema y estrellitas. */
+    this.monedas = new Particulas(geoMoneda(), joyas.mat('moneda'), 120, sc);
+    joyas.vestir(this.monedas.malla, 'moneda');
+    this.astillas = new Particulas(geoChip(), joyas.mat('chip'), 160, sc);
+    this.chispas = new Particulas(geoEstrella(), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }), 220, sc);
+
+    /* Cofres de oro (con sus rubíes en una malla hija) y barriles de aros dorados. */
+    const gCofre = geoCofre(), gRubies = geoRubies(), gBarril = geoBarril();
+    this.cofres = [0, 1, 2].map(() => {
+      const g = joyas.vestir(new THREE.Mesh(gCofre, joyas.mat('cofre')), 'cofre');
+      g.add(joyas.vestir(new THREE.Mesh(gRubies, joyas.mat('rubi')), 'rubi'));
+      g.visible = false; sc.add(g);
+      return g;
+    });
+    this.barriles = [0, 1, 2].map(() => {
+      const b = joyas.vestir(new THREE.Mesh(gBarril, joyas.mat('barril')), 'barril');
+      b.visible = false; sc.add(b);
+      return b;
+    });
+
+    this.info = []; this.iHorda = []; this.iElite = [];
+    this.hordas = [];       /* todas las Horda de monstruos (detalle completo, lejano y élites) */
+    this.hEsc = []; this.hArq = null; this.hPaso = null; this.hFiesta = null; this.hCamp = null; this.hLey = null; this.jefe = null;
+    this.durArq = 1; this.durPaso = 1; this.durFiesta = 1; this.durCamp = 1;
+    this.escR = [1.2, 1.68, 1, 1.3];                       /* escala de dibujo de cada rango */
+    this.ofTiro = { x: 0, z: 0 }; this.ofPaso = { x: 0, z: 0 }; this.ofFiesta = { x: 0, z: 0 }; this.ofCamp = { x: 0, z: 0 };
+    /* Equipo de rango: cada juego es una lista de mallas instanciadas que comparten matriz (tela y joya). */
+    this.eqRec = []; this.eqVet = []; this.eqCamp = []; this.eqTodo = []; this.equipoHecho = false;
+    /* Materiales de personaje puestos al instanciar: se rehacen si cambia la calidad. */
+    this.vestidos = [];
+    this.calidadVista = joyas.calidad;
+    this.matJefe = null;
+    this.moribundos = [];
+    this.puertasAnt = [];   /* puertas vivas en el fotograma anterior */
+    this.fantasmas = [];    /* puertas no cogidas: siguen bajando hasta salir por debajo de la cámara */
+    this.cofresIdos = [];   /* cofres perdidos: ídem */
+    this.oroPend = 0; /* fracciones de moneda acumuladas: vuela una por cada moneda entera */
+    this.t = 0; this.nSombras = 0; this.accion = null; this.tAtaque = 0; this.confeti = 0;
+    this.tJefe = 0; this.saltoJefe = 0;
+    /* nivel de detalle */
+    this.bins = new Uint16Array(64);
+    this.maxCerca = 56;
+    this.enHorda = 0;       /* monstruos de horda dibujados en el último fotograma */
+    this.enCerca = 0;       /* de ellos, con detalle completo */
+    /* escuadrón por rangos */
+    this.sold = [[], [], [], []];   /* soldados dibujados de cada rango: {x, z, tx, tz, nace, k, tiro, modo} (x relativa) */
+    this.comp = [0, 0, 0, 0]; this.compVista = null;
+    this.fundidos = [];     /* soldados que saltan hacia el que asciende */
+    this.ascensos = [];     /* ascensos pendientes de destaparse */
+    this.empujes = [];      /* dónde han pegado los tiros de campeón en este fotograma */
+    this.serie = 0; this.turnoEsp = 0;
+    this.xd = 0; this.fondo = 0; this.xAnt = 0; this.velLado = 0;
+    this.danoAcc = 0; this.danoX = 0; this.danoZ = 0; this.tNum = 0;
+    this.zum = 0; this.fov0 = esc.camara.fov;
+  }
+
+  sonar(nombre, tono, vol) { if (this.sonido) this.sonido.tocar(nombre, tono, vol); }
+
+  /* La calidad ha cambiado: se rehacen los materiales de los personajes (los de joyas.vestir van solos). */
+  revestir() {
+    this.calidadVista = joyas.calidad;
+    for (const v of this.vestidos) {
+      const m = v.hacer();
+      for (const x of v.mallas) x.material = m;
+      if (v.alHacer) v.alHacer(m);
+    }
+  }
+
+  /* Prepara las hordas instanciadas del nivel (y retira las del anterior). Los modelos cocidos no se
+     tocan: se «visten» con el material de joyero de su bando y especie. */
+  montar(nivel, rec) {
+    const sc = this.esc.escena;
+    for (const h of this.hordas) h.quitar(sc);
+    for (const h of this.hEsc) h.quitar(sc);
+    if (this.jefe) sc.remove(this.jefe.objeto);
+    this.info = []; this.hordas = [];
+    this.vestidos = [];
+    this.calidadVista = joyas.calidad;
+    const mapaDe = c => (c && c.material && c.material.map) || null;
+    /* Horda vestida: `hacer` devuelve el material para la calidad del momento. */
+    const hordaCon = (c, hacer, max) => {
+      const h = new Horda(vestir(c, hacer()), max, sc);
+      this.vestidos.push({ mallas: h.mallas, hacer });
+      return h;
+    };
+    const crear = (c, nombre, elite) => {
+      const esc = elite ? Math.min(2.0 / Math.max(c.ancho, 0.5), 2.2 / Math.max(c.alto, 0.5)) : ANCHO_HORDA / Math.max(c.ancho, 0.5);
+      const gema = gemaDe(nombre), mapa = mapaDe(c);
+      const i = {
+        h: hordaCon(c, () => matPersonaje(mapa, 'enemigo', { gema }), elite ? 16 : CERCA_TOPE + CERCA_MORIB + 4), lod: null, esc,
+        y: (ALTURA_VUELO[nombre] || 0) * (elite ? 1.5 : 1.3), dur: c.duracion || 1, alto: c.alto * esc,
+      };
+      this.hordas.push(i.h);
+      if (!elite) {
+        let lejano = c;
+        try { lejano = cocerLejano(c, { cuadros: 4, objetivo: TRIS_LEJOS }); }
+        catch (err) { console.warn('sin nivel de detalle lejano: ' + nombre, err); }
+        i.lod = hordaCon(lejano, () => matPersonaje(mapa, 'enemigo', { dobleCara: true, gema }), MAX_MONSTRUOS);
+        this.hordas.push(i.lod);
+      }
+      this.info.push(i);
+      return i;
+    };
+    this.iHorda = nivel.horda.map((n, k) => crear(rec.horda[k], n, false));
+    this.iElite = nivel.elite.map((n, k) => crear(rec.elite[k], n, true));
+    /* Cuántos monstruos caben con detalle completo según lo que pesa el modelo más caro del nivel. */
+    let trisMax = 1000;
+    for (const c of rec.horda) {
+      const g = c && c.geos && c.geos[0];
+      if (g && g.index) trisMax = Math.max(trisMax, g.index.count / 3);
+    }
+    this.maxCerca = limitar(Math.floor(TRIS_CERCA / trisMax), 36, CERCA_TOPE);
+
+    /* Escuadrón. Reclutas y veteranos comparten el arquero cocido (tiro, carrera, festejo); campeones y
+       leyendas usan el héroe con armadura de oro pulido. Si el héroe no cargó, vale el arquero. */
+    const cTiro = rec.arquero || rec.paso, cPaso = rec.paso || rec.arquero, cFiesta = rec.festejo || cTiro;
+    const cCamp = rec.campeon || cTiro;
+    const porCocido = new Map();
+    const hordaDe = c => {
+      if (!porCocido.has(c)) {
+        const mapa = mapaDe(c);
+        porCocido.set(c, hordaCon(c, () => matPersonaje(mapa, 'mio'), 40));
+      }
+      return porCocido.get(c);
+    };
+    this.hArq = hordaDe(cTiro); this.durArq = cTiro.duracion || 1;
+    this.hPaso = hordaDe(cPaso); this.durPaso = cPaso.duracion || 1;
+    this.hFiesta = hordaDe(cFiesta); this.durFiesta = cFiesta.duracion || 1;
+    const mapaCamp = mapaDe(cCamp);
+    this.hCamp = hordaCon(cCamp, () => matArmadura(mapaCamp, 'campeon'), 10); this.durCamp = cCamp.duracion || 1;
+    this.hLey = hordaCon(cCamp, () => matArmadura(mapaCamp, 'leyenda'), 4);
+    this.hEsc = Array.from(porCocido.values()).concat([this.hCamp, this.hLey]);
+    const altoCamp = Math.max(cCamp.alto || 1, 0.3);
+    this.escR = [1.2, 1.68, VIS[2].alto / altoCamp, VIS[3].alto / altoCamp];
+    this.ofTiro = medirCabeza(cTiro); this.ofPaso = medirCabeza(cPaso); this.ofFiesta = medirCabeza(cFiesta);
+    this.ofCamp = medirCabeza(cCamp);
+    if (!this.equipoHecho) { /* piezas de rango: una vez (los modelos cocidos se guardan entre niveles) */
+      this.equipoHecho = true;
+      const joya = geo => joyas.vestir(instancias(geo, joyas.mat('oro'), 12, sc), 'oro');
+      try {
+        const A = cTiro.alto || 0.82;
+        this.eqRec = [joya(geoEquipoRecluta(A))];
+        const gv = geoEquipoVeterano(A, this.ofTiro.r);
+        this.eqVet = [instancias(gv.tela, this.matJ, 12, sc), joya(gv.joya)];
+        const gc = geoEstandarte(altoCamp);
+        this.eqCamp = [instancias(gc.tela, this.matJ, 12, sc), joya(gc.joya)];
+      } catch (err) { console.warn('sin equipo de rango', err); }
+      this.eqTodo = this.eqRec.concat(this.eqVet, this.eqCamp);
+    }
+
+    this.jefe = rec.jefe;
+    this.jefeNombre = nivel.jefeNombre;
+    this.matJefe = null;
+    try { /* el jefe: su propio material (se enciende con los golpes) y sus gemas grandes */
+      const mallasJ = [];
+      let mapaJ = null;
+      this.jefe.objeto.traverse(o => {
+        if (o.isMesh && o.material && o.material.map) { mallasJ.push(o); if (!mapaJ) mapaJ = o.material.map; }
+      });
+      if (mallasJ.length) {
+        const gemaJ = gemaDe(nivel.jefe);
+        const hacer = () => matPersonaje(mapaJ, 'enemigo', { gema: gemaJ, id: 'jefe' });
+        const alHacer = m => { this.matJefe = m; };
+        const m0 = hacer();
+        for (const o of mallasJ) o.material = m0;
+        this.matJefe = m0;
+        this.vestidos.push({ mallas: mallasJ, hacer, alHacer });
+      }
+      if (!this.jefe.gemas) {
+        const g = new THREE.Mesh(geoGemasJefe(Math.max(rec.jefe.alto, 0.5), Math.max(rec.jefe.ancho || 2, 0.5)), matGemaJefe());
+        g.frustumCulled = false;
+        this.jefe.objeto.add(g);
+        this.jefe.gemas = g;
+      }
+    } catch (err) { console.warn('jefe sin acabado de joyero', err); }
+    this.escJefe = Math.min(3.6 / Math.max(rec.jefe.alto, 0.5), 4.2 / Math.max(rec.jefe.ancho || 2, 0.5));
+    this.jefe.objeto.scale.setScalar(this.escJefe);
+    this.jefe.objeto.rotation.set(0, 0, 0);
+    this.jefe.objeto.visible = false;
+    sc.add(this.jefe.objeto);
+  }
+
+  reiniciar() {
+    this.moribundos.length = 0;
+    this.puertasAnt.length = 0; this.fantasmas.length = 0; this.cofresIdos.length = 0;
+    this.saltos.length = 0;
+    this.flashes.length = 0;
+    this.monedas.limpiar(); this.astillas.limpiar(); this.chispas.limpiar();
+    for (const c of this.capas) c.limpiar();
+    this.oroPend = 0;
+    this.tAtaque = 0; this.accion = null; this.confeti = 0;
+    this.tJefe = 0; this.saltoJefe = 0;
+    this.xd = 0; this.xAnt = 0; this.velLado = 0;
+    this.enHorda = 0; this.enCerca = 0;
+    for (const a of this.sold) a.length = 0;
+    this.compVista = null;
+    this.fundidos.length = 0; this.ascensos.length = 0; this.empujes.length = 0;
+    this.danoAcc = 0; this.tNum = 0;
+    this.zum = 0;
+    this.esc.camara.fov = this.fov0;
+    this.esc.camara.updateProjectionMatrix();
+    if (this.matJefe) this.matJefe.emissive.setRGB(0, 0, 0);
+    if (this.jefe) { this.jefe.mixer.stopAllAction(); this.jefe.objeto.visible = false; }
+  }
+
+  infoDe(elite, modelo) {
+    return elite ? (this.iElite[modelo - 2] || this.iElite[0]) : (this.iHorda[modelo] || this.iHorda[0]);
+  }
+  sombra(x, z, tam, color) {
+    if (this.nSombras >= MAX_SOMBRAS) return;
+    _m.makeScale(tam, 1, tam).setPosition(x, 0.03, z);
+    this.sombras.setMatrixAt(this.nSombras, _m);
+    this.sombras.setColorAt(this.nSombras++, color || SOMBRA);
+  }
+  sombraOval(x, z, ancho, fondo) {
+    if (this.nSombras >= MAX_SOMBRAS) return;
+    _m.makeScale(ancho, 1, fondo).setPosition(x, 0.03, z);
+    this.sombras.setMatrixAt(this.nSombras, _m);
+    this.sombras.setColorAt(this.nSombras++, SOMBRA);
+  }
+  /* Estrella efímera que crece con rebote. */
+  estrella(x, y, z, tam, vida, color, sube) {
+    this.estrellas.soltar(x, y, z, tam * 0.3, tam * 0.3, tam * 0.3, tam, tam, tam, vida, color, 1, sube || 0);
+  }
+  /* Nubecita redonda efímera. */
+  nube(x, y, z, tam, vida, color, sube) {
+    this.nubes.soltar(x, y, z, tam * 0.35, tam * 0.35, tam * 0.35, tam, tam, tam, vida, color, 0.95, sube || 0);
+  }
+  /* Destello de gema efímero (estrella de cuatro puntas, aditiva). */
+  flash(x, y, z, tam, dur, color) {
+    if (this.flashes.length < MAX_FLASHES) this.flashes.push({ x, y, z, tam, dur, color, t: 0 });
+  }
+  /* Cara de los carteles de un valor: una InstancedMesh por valor (solo se dibujan las que tienen carteles). */
+  panel(valor) {
+    let p = this.paneles.get(valor);
+    if (!p) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: texPuerta(valor), alphaTest: 0.5, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+      });
+      p = instancias(this.geoCara, mat, MAX_PANEL, this.esc.escena);
+      this.paneles.set(valor, p);
+    }
+    return p;
+  }
+  /* Una puerta de pie: aro de oro + placa de zafiro + brillo + número, con su mancha de sombra. */
+  cartel(x, y, z, giro, esc, valor) {
+    if (z < Z_OCULTO) return; /* aún detrás de la boca */
+    if (giro) {
+      _q.setFromAxisAngle(_eje, giro);
+      _m.compose(_p.set(x, y, z), _q, _s.set(esc, esc, esc));
+    } else _m.makeScale(esc, esc, esc).setPosition(x, y, z);
+    const pan = this.panel(valor);
+    if (pan.count < MAX_PANEL) pan.setMatrixAt(pan.count++, _m);
+    if (this.nMarcos < MAX_MARCOS) {
+      const i = this.nMarcos++;
+      this.marcos.setMatrixAt(i, _m);
+      this.placas.setMatrixAt(i, _m);
+      this.placas.setColorAt(i, valor >= 5 ? COLOR_AGUA : COLOR_ZAFIRO);
+      this.barrido.setMatrixAt(i, _m);
+    }
+    this.sombraOval(x, z - 0.1, 2.7, 1.0);
+  }
+  /* La puerta cogida revienta en esquirlas de zafiro y destellos. */
+  confetiCartel(x, valor) {
+    const n = valor >= 5 ? 5 : 4;
+    for (let k = 0; k < 14; k++) {
+      this.astillas.soltar(x + rnd(0.9), 1.9 + rnd(0.4), -0.2 + rnd(0.2), rnd(4), 2 + Math.random() * 4, rnd(3), 0.7, 0.24, CONFETI_CARTEL[k % n]);
+    }
+    for (let k = 0; k < 5; k++) this.chispas.soltar(x + rnd(0.6), 2.0, -0.2, rnd(3), 3 + Math.random() * 3, rnd(2), 0.4, 0.13, 0x7FC8FF);
+    this.estrella(x, 2.0, -0.2, 2.2, 0.22, valor >= 5 ? 0xFFD34D : 0x7FF3F0);
+    this.flash(x, 2.0, 0, 3.4, 0.3, 0xDFF6FF);
+    for (let k = 0; k < 3; k++) this.flash(x + rnd(0.9), 1.6 + Math.random() * 0.9, 0.1, 1.4, 0.25 + Math.random() * 0.2, 0x9FD0FF);
+  }
+  flotarEn(x, y, z, texto, clase) {
+    const p = this.esc.proyectar(x, y, z);
+    if (p) this.hud.flotar(p.x, p.y, texto, clase);
+  }
+  accionJefe(nombres, unaVez) {
+    const j = this.jefe;
+    let a = null;
+    for (const n of nombres) if (j.acciones[n]) { a = j.acciones[n]; break; }
+    if (!a) a = Object.values(j.acciones)[0];
+    if (!a) return 0;
+    if (this.accion && this.accion !== a) this.accion.fadeOut(0.12);
+    a.reset();
+    a.setLoop(unaVez ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
+    a.clampWhenFinished = unaVez;
+    a.fadeIn(0.12).play();
+    this.accion = a;
+    return a.getClip().duration;
+  }
+
+  /* ---------- Escuadrón por rangos ---------- */
+
+  soldado(modo) {
+    return { x: 0, z: 0, tx: 0, tz: 0, nace: this.t, k: this.serie++, tiro: 0, modo };
+  }
+
+  /* Ajusta los soldados dibujados al reparto por rangos de e.tropas y lanza ascensos y degradaciones. */
+  sincronizar(sim) {
+    const comp = rangosDe(sim.esc.tropas, this.comp);
+    if (!this.compVista) { /* arranque de la partida: sin efectos */
+      this.compVista = comp.slice();
+      for (let r = 0; r < 4; r++) {
+        const arr = this.sold[r];
+        arr.length = 0;
+        for (let i = 0; i < Math.min(comp[r], TOPE_RANGO[r]); i++) arr.push(this.soldado(4));
+      }
+      return;
+    }
+    const antes = this.compVista;
+    let cambio = -1;
+    for (let r = 3; r >= 0; r--) if (comp[r] !== antes[r]) { cambio = r; break; }
+    if (cambio < 0) return;
+    const sube = comp[cambio] > antes[cambio];
+    let rota = null;
+    for (let r = 3; r >= 0; r--) {
+      const arr = this.sold[r], quiero = Math.min(comp[r], TOPE_RANGO[r]);
+      while (arr.length > quiero) {
+        const s = arr.pop();
+        if (!sube && r === cambio && r > 0 && !rota) rota = s;
+      }
+      while (arr.length < quiero) {
+        let s;
+        if (sube && r === cambio && r > 0) s = this.soldado(2);          /* asciende: aparece tras la fusión */
+        else if (rota) {                                                  /* sale de un rango roto */
+          s = this.soldado(0);
+          s.x = rota.x + rnd(0.3); s.z = rota.z + rnd(0.3);
+          s.nace = this.t + Math.random() * 0.12;
+        } else s = this.soldado(1);                                       /* se une por detrás */
+        arr.push(s);
+      }
+      antes[r] = comp[r];
+    }
+    if (rota) this.romper(rota, cambio);
+  }
+
+  /* Formación: filas de delante (hacia la horda) a atrás, del rango más alto al más bajo, para que los
+     grandes no tapen a los pequeños. El frente no pasa del radio con el que choca la simulación; el
+     centro dibujado se limita para que nadie pise fuera de la calzada. */
+  formar(e) {
+    let fondoTotal = 0, ax = 0.3;
+    for (let r = 3; r >= 0; r--) {
+      const n = this.sold[r].length;
+      if (n) fondoTotal += Math.ceil(n / VIS[r].porFila) * VIS[r].fondo;
+    }
+    let z = -Math.min(Math.max(0.3, radioEscuadron(e) - 0.45), fondoTotal / 2 + 0.15);
+    for (let r = 3; r >= 0; r--) {
+      const arr = this.sold[r], n = arr.length;
+      if (!n) continue;
+      const V = VIS[r], filas = Math.ceil(n / V.porFila), porFila = Math.ceil(n / filas);
+      for (let f = 0, i0 = 0; f < filas; f++) {
+        const m = Math.min(porFila, n - i0);
+        ax = Math.max(ax, (m - 1) / 2 * V.sep + V.pie);
+        for (let j = 0; j < m; j++) {
+          const s = arr[i0 + j];
+          s.tx = (j - (m - 1) / 2) * V.sep;
+          s.tz = z + V.fondo / 2;
+          if (s.modo) {
+            if (s.modo === 2) { s.x = s.tx; s.z = s.tz; s.nace = this.t + T_FUSION; this.ascender(s, r); }
+            else if (s.modo === 1) { s.x = s.tx * 0.5; s.z = s.tz + 1.4; }
+            else { s.x = s.tx; s.z = s.tz; }
+            s.modo = 0;
+          }
+        }
+        i0 += m;
+        z += V.fondo;
+      }
+    }
+    this.fondo = z;
+    const tope = Math.max(0, MEDIA_CALZADA - MARGEN_BORDE - ax);
+    this.xd = limitar(e.x, -tope, tope);
+  }
+
+  /* Ascenso: varios soldados del rango de abajo saltan hacia el sitio del nuevo; al juntarse, se destapa. */
+  ascender(s, r) {
+    const n = r === 1 ? 6 : 4;
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 6.283 + Math.random(), d = 1.1 + Math.random() * 0.5;
+      this.fundidos.push({ s, x: s.x + Math.cos(a) * d, z: s.z + Math.sin(a) * d * 0.8 + 0.4, t: 0, rango: r - 1, k: i });
+    }
+    this.ascensos.push({ s, rango: r, t: this.t + T_FUSION });
+  }
+
+  /* El nuevo veterano, campeón o leyenda aparece: columna de caramelo, anillos gordos, corona de
+     estrellas, confeti, golpe de cámara y rótulo. Campeón y leyenda son momento de PREMIO: placa
+     «Gran Premio» con bombillas, sin parar la partida. */
+  destapar(a, enJuego) {
+    const r = a.rango, V = VIS[r], x = this.xd + a.s.x, z = a.s.z, color = V.color;
+    this.columnas.soltar(x, 0, z, 1.5 + r * 0.3, 6, 1.5 + r * 0.3, 0.3, 9, 0.3, 0.6, color, 0.9);
+    this.suelo.soltar(x, 0.06, z, 0.5, 1, 0.5, 3 + r, 1, 3 + r, 0.45, color, 0.95);
+    this.suelo.soltar(x, 0.07, z, 0.3, 1, 0.3, 2 + r * 0.6, 1, 2 + r * 0.6, 0.6, 0xFFF8E7, 0.85);
+    this.estrella(x, V.alto + 0.5, z, 1.6 + r * 0.5, 0.5, 0xFFD34D, 1.2);
+    const nE = 5 + r;
+    for (let k = 0; k < nE; k++) {
+      const an = k / nE * 6.283;
+      this.estrella(x + Math.cos(an) * (0.9 + r * 0.25), V.alto * 0.6 + Math.sin(an) * 0.5, z + 0.1, 0.6 + r * 0.12, 0.45 + Math.random() * 0.2, k % 2 ? color : 0xFFF8E7, 1.6);
+    }
+    for (let k = 0; k < 10 + r * 4; k++) this.chispas.soltar(x + rnd(0.3), 0.5 + Math.random() * V.alto, z + rnd(0.3), rnd(4), 4 + Math.random() * 5, rnd(4), 0.7, 0.14, k % 3 ? color : 0xFFF8E7);
+    for (let k = 0; k < 8 + r * 3; k++) this.astillas.soltar(x + rnd(0.4), V.alto, z + rnd(0.3), rnd(3.5), 4 + Math.random() * 4, rnd(3), 0.9, 0.2, CONFETI[k % CONFETI.length]);
+    this.flash(x, V.alto + 0.4, z + 0.3, 3 + r, 0.4, 0xFFF3C4);
+    this.esc.sacudir(0.22 + 0.1 * r);
+    this.zum = Math.max(this.zum, 0.5 + 0.2 * r);
+    this.sonar('ascenso', [1, 1.25, 1.0, 0.8][r]);
+    this.sonar('fanfarria', 0.9 + 0.15 * r);
+    if (enJuego) {
+      if (r >= 2) {
+        this.hud.premio('¡' + RANGOS[r].nombre + '!', 'Ascenso');
+        this.hud.destello(RANGOS[r].color);
+      } else this.hud.anunciar('¡' + RANGOS[r].nombre + '!', RANGOS[r].color, 'Ascenso');
+    }
+  }
+
+  /* Un rango se rompe: nubecita, confeti de su color, y de ahí salen los soldados del rango de abajo. */
+  romper(s, r) {
+    const V = VIS[r], x = this.xd + s.x, z = s.z;
+    for (let k = 0; k < 18; k++) this.astillas.soltar(x + rnd(0.3), 0.4 + Math.random() * V.alto, z + rnd(0.3), rnd(5), 3 + Math.random() * 5, rnd(4), 0.7, 0.26, k % 3 ? V.color : 0xEFD772);
+    this.suelo.soltar(x, 0.06, z, 0.4, 1, 0.4, 2.6 + r * 0.6, 1, 2.6 + r * 0.6, 0.4, 0xF03A2E, 0.9);
+    this.nube(x, V.alto * 0.5, z, 1.8 + r * 0.5, 0.3, 0xFF9A8E, 0.6);
+    this.flotarEn(x, V.alto + 0.6, z, '¡' + RANGOS[r].nombre + ' roto!', 'roja');
+    this.esc.sacudir(0.3 + 0.08 * r);
+    this.sonar('rompe', 1.1 - 0.15 * r);
+  }
+
+  /* Juego de piezas de equipo sobre un soldado (todas sus mallas comparten matriz); `of` es dónde tiene
+     la cabeza el modelo cocido que se está usando. */
+  equipo(mallas, x, y, z, giro, esc, of) {
+    if (!mallas || !mallas.length) return;
+    const c = Math.cos(giro), s = Math.sin(giro);
+    _q.setFromAxisAngle(_eje, giro);
+    _m.compose(_p.set(x + (of.x * c + of.z * s) * esc, y, z + (-of.x * s + of.z * c) * esc), _q, _s.set(esc, esc, esc));
+    for (const malla of mallas) {
+      if (malla.count < malla.userData.max) malla.setMatrixAt(malla.count++, _m);
+    }
+  }
+
+  dibujarEscuadron(sim, dt) {
+    const e = sim.esc, t = this.t, xd = this.xd, hud = this.hud, E = this.esc;
+    for (const m of this.eqTodo) m.count = 0;
+    if (sim.fase === 'derrota') { /* el último sale huyendo hacia la cámara, a botes, dejando nubecitas */
+      const tf = sim.tFin;
+      if (tf < 4) {
+        const x = xd + Math.sin(tf * 9) * 0.7, z = tf * 6, salto = Math.abs(Math.sin(tf * 14));
+        blando(this.hPaso, x, salto * 0.35, z, Math.PI + Math.sin(tf * 9) * 0.6, 1.2 * (1.12 - salto * 0.18), 1.2 * (0.85 + salto * 0.3), t * 2 / this.durPaso);
+        this.sombra(x, z, 0.8, SOMBRA_MIA);
+        if (dt > 0 && Math.random() < dt * 14) this.nube(x + rnd(0.2), 0.25, z - 0.4, 0.7, 0.3, 0xFFF8E7, 0.5);
+      }
+      return;
+    }
+    const enJuego = sim.fase === 'jugando';
+    /* ascensos que tocan */
+    let n = 0;
+    for (const a of this.ascensos) {
+      if (t >= a.t) this.destapar(a, enJuego);
+      else this.ascensos[n++] = a;
+    }
+    this.ascensos.length = n;
+
+    const fiesta = sim.fase === 'victoria';
+    const andando = !fiesta && Math.abs(this.velLado) > 0.9;
+    const h = fiesta ? this.hFiesta : andando ? this.hPaso : this.hArq;
+    const dur = fiesta ? this.durFiesta : andando ? this.durPaso : this.durArq;
+    const of = fiesta ? this.ofFiesta : andando ? this.ofPaso : this.ofTiro;
+    const ritmo = fiesta ? 1 : andando ? 1.4 : 0.6;
+    const giroLado = andando ? -limitar(this.velLado * 0.12, -0.75, 0.75) : 0;
+    const nC = Math.min(e.nCad | 0, 6), nD = Math.min(e.nDano | 0, 6);
+    const kMov = Math.min(1, dt * 9);
+
+    for (let r = 3; r >= 0; r--) {
+      const arr = this.sold[r], V = VIS[r], esc0 = this.escR[r];
+      for (let i = 0; i < arr.length; i++) {
+        const s = arr[i];
+        s.x += (s.tx - s.x) * kMov; s.z += (s.tz - s.z) * kMov;
+        const edad = t - s.nace;
+        if (edad < 0) continue;
+        const u = edad / 0.34;
+        let pop = u >= 1 ? 1 : u < 0.6 ? 1.3 * u / 0.6 : 1.3 - 0.3 * (u - 0.6) / 0.4;
+        let y = u < 1 ? Math.sin(u * Math.PI) * 0.3 * V.alto : 0;
+        let giro = giroLado, estira = 0; /* estira > 0: más alto y fino; < 0: aplastado */
+        const x = xd + s.x, z = s.z;
+        if (u < 1) estira = Math.sin(u * Math.PI * 2) * 0.16; /* estirón al saltar, aplastón al caer */
+        if (fiesta) {
+          const b = Math.abs(Math.sin(t * 7 + s.k));
+          y += b * 0.4; estira += (b - 0.45) * 0.22;
+        } else if (andando) {
+          const b = Math.abs(Math.sin(t * 11 + s.k * 1.3));
+          y += b * 0.07; estira += (b - 0.5) * 0.1;
+        } else { /* espera con vaivén y respiración de muñeco */
+          giro = Math.sin(t * 1.3 + s.k * 1.7) * 0.07;
+          const b = Math.sin(t * 2.6 + s.k * 0.9);
+          y += (b + 1) * 0.012; estira += b * 0.03;
+        }
+        if (s.tiro > 0) { /* retroceso del tiro de campeón */
+          s.tiro -= dt;
+          const w = Math.sin(Math.max(0, s.tiro) / 0.4 * Math.PI);
+          pop *= 1 + 0.18 * w; y += w * 0.3; estira += w * 0.12;
+        }
+        const esc = esc0 * pop, sy = esc * (1 + estira), sx = esc * (1 - estira * 0.5);
+        if (r >= 2) {
+          blando(r === 3 ? this.hLey : this.hCamp, x, y, z, giro, sx, sy, t * 0.9 / this.durCamp + s.k * 0.37);
+          this.equipo(this.eqCamp, x, y, z, giro, esc, this.ofCamp);
+        } else {
+          blando(h, x, y, z, giro, sx, sy, t * ritmo / dur + s.k * 0.21);
+          this.equipo(r === 1 ? this.eqVet : this.eqRec, x, y, z, giro, esc, of);
+        }
+        this.sombra(x, z, V.sombra, SOMBRA_MIA);
+        /* destello de rango: de vez en cuando, una estrella sobre las gemas del veterano y el oro de los héroes */
+        if (r >= 1) {
+          const d = Math.pow(Math.max(0, Math.sin(t * (r >= 2 ? 2.6 : 1.7) + s.k * 2.3)), r >= 2 ? 8 : 16);
+          if (d > 0.05) {
+            this.destellos.poner(x + 0.12 * V.alto, y + V.alto * (r >= 2 ? 0.92 : 1.0), z + 0.15, (0.7 + r * 0.55) * d, t * 0.8 + s.k, r === 1 ? C_HIELO : C_ORO);
+          }
+        }
+        /* peana de bando y aura de rango: anillos gordos en el suelo */
+        if (r === 0) this.suelo.poner(x, 0.05, z, 0.95, 1, 0.95, 0x14BFC0, 0.55);
+        else if (r === 1) this.suelo.poner(x, 0.05, z, 1.4, 1, 1.4, 0x14BFC0, 0.7);
+        else if (r === 2) {
+          const p = 2.2 * (1 + 0.08 * Math.sin(t * 4 + s.k));
+          this.suelo.poner(x, 0.05, z, p, 1, p, 0xFFB000, 0.9, t * 0.8 + s.k);
+        } else {
+          const p = 3.0 * (1 + 0.06 * Math.sin(t * 3 + s.k));
+          this.suelo.poner(x, 0.05, z, p, 1, p, 0xFFF8E7, 0.9, t * 0.6);
+          this.suelo.poner(x, 0.055, z, 2.1, 1, 2.1, 0xFFB000, 0.85, -t);
+          if (Math.random() < dt * 5) this.estrella(x + rnd(0.7), 0.3, z + rnd(0.5), 0.34, 0.8, 0xFFE08A, 2.2);
+        }
+        /* bonus de la partida: bolita encendida en las manos (cadencia) y en el arco (daño) */
+        if (!fiesta && (nC || nD)) {
+          const gx = x, gy = y + V.alto * 0.55, gz = z - 0.32 * V.alto;
+          if (nC) {
+            const tam = (0.2 + 0.04 * nC) * V.alto * (1 + 0.25 * Math.sin(t * (8 + nC * 2) + s.k));
+            this.brillos.poner(gx, gy, gz, tam, tam, tam, 0xB38CFF, 0.9);
+          }
+          if (nD) {
+            const tam = (0.14 + 0.035 * nD) * V.alto * (0.8 + 0.4 * Math.abs(Math.sin(t * 13 + s.k * 3)));
+            this.brillos.poner(gx, gy + 0.06, gz - 0.1, tam, tam, tam, 0xFFB000, 0.95);
+            if (Math.random() < dt * (1 + nD)) this.chispas.soltar(gx, gy, gz, rnd(1), 1.5 + Math.random(), -1 - Math.random(), 0.3, 0.09, 0xFFD27A);
+          }
+        }
+      }
+    }
+    /* soldados que se funden en un ascenso */
+    n = 0;
+    for (const g of this.fundidos) {
+      g.t += dt;
+      const u = g.t / T_FUSION;
+      if (u >= 1) continue;
+      this.fundidos[n++] = g;
+      const v = u * u, x = xd + g.x + (g.s.x - g.x) * v, z = g.z + (g.s.z - g.z) * v;
+      const y = Math.sin(u * Math.PI) * 1.1, esc = this.escR[g.rango] * (1 - 0.45 * u);
+      if (g.rango >= 2) this.hCamp.poner(x, y, z, u * 5, esc, g.k * 0.3);
+      else h.poner(x, y, z, u * 5, esc, g.k * 0.3);
+    }
+    this.fundidos.length = n;
+
+    if (!fiesta) { /* el número del escuadrón (arqueros equivalentes), grande, pegado a su última fila */
+      const p = E.proyectar(xd, 0.2, this.fondo + 0.9);
+      if (p) hud.etiqueta(p.x, p.y, cifra(e.tropas), 'mia');
+    } else if (sim.tFin < 2.6) { /* confeti y estrellas del remate */
+      this.confeti += dt * 45;
+      while (this.confeti >= 1) {
+        this.confeti -= 1;
+        this.astillas.soltar(xd + rnd(3.2), 4 + Math.random() * 2.5, rnd(2) - 1, rnd(2), 1 + Math.random() * 2, rnd(2), 1.3, 0.26, CONFETI[Math.floor(Math.random() * CONFETI.length)]);
+        if (Math.random() < 0.12) this.estrella(xd + rnd(3), 1.5 + Math.random() * 2.5, rnd(1.5) - 1, 0.9, 0.5, Math.random() < 0.5 ? 0xFFD34D : 0x7FF3F0, 1);
+      }
+    }
+  }
+
+  /* ---------- Flechas e impactos ---------- */
+
+  flecha(n, x, y, z, grosor, largo, color) {
+    _m.makeScale(grosor, grosor, largo).setPosition(x, y, z + largo / 2);
+    this.flechas.setMatrixAt(n, _m);
+    this.flechas.setColorAt(n, _c.setHex(color));
+    return n + 1;
+  }
+
+  dibujarFlechas(sim, dt) {
+    const e = sim.esc, arco = ARCOS[e.arco], est = ESTILOS[e.arco] || ESTILOS[0];
+    const nD = Math.min(e.nDano | 0, 6), nC = Math.min(e.nCad | 0, 6);
+    const desvio = this.xd - e.x; /* cerca del escuadrón dibujado, las flechas salen de él */
+    let n = 0, brasas = 0, cuenta = 0;
+    for (const f of sim.flechas) {
+      if (n >= MAX_F - 3) break;
+      const esp = f.esp ? 1 : 0, kR = (VIS[f.r | 0] || VIS[0]).flecha * (esp ? 2.3 : 1);
+      const z = f.z, x = f.x + desvio * Math.max(0, 1 + z / 6);
+      const largo = arco.largo * kR, grosor = arco.grosor * 3.4 * kR, recorrido = Math.max(0.1, 0.3 - z);
+      n = this.flecha(n, x, 0.8, z, grosor, largo, esp ? 0xFFFFFF : est.flecha);
+      this.haces.poner(x, 0.78, z, est.ancho * kR, 1, Math.min(est.cola * kR + 1, recorrido), esp ? 0xFFD34D : est.estela, est.alfa);
+      if (est.rayo || esp) this.haces.poner(x, 0.76, z, esp ? 0.5 : 0.1 * kR, 1, recorrido, esp ? 0xFFF8E7 : est.estela, esp ? 0.6 : 0.5);
+      if (est.abanico && !esp) { /* ráfaga: dos flechas gemelas que se abren con la distancia */
+        const o = Math.min(0.4, 0.06 + recorrido * 0.045);
+        for (let lado = -1; lado <= 1; lado += 2) {
+          n = this.flecha(n, x + lado * o, 0.8, z + 0.35, grosor * 0.7, largo * 0.75, est.estela);
+          this.haces.poner(x + lado * o, 0.77, z + 0.35, est.ancho * 0.6, 1, Math.min(2, recorrido), est.estela, 0.6);
+        }
+      }
+      if (esp) { /* tiro de campeón: lleva una estrella por delante */
+        const tam = 1.5 * (0.9 + 0.2 * Math.sin(this.t * 30));
+        this.estrellas.poner(x, 0.95, z, tam, tam, tam, 0xFFD34D, 1);
+        this.destellos.poner(x, 1.0, z - 0.2, 2.4, this.t * 5, C_ORO);
+      } else if (nD || est.punta) {
+        const tam = (0.26 + 0.06 * nD + est.punta) * (0.85 + 0.3 * Math.random());
+        this.brillos.poner(x, 0.86, z, tam, tam, tam, nD ? 0xFFC04A : est.estela, 0.9);
+      }
+      /* la punta de gema de una de cada cinco flechas destella */
+      if (!esp && (cuenta++ % 5) === 0) this.destellos.poner(x, 0.9, z - 0.1, 0.55 * kR + est.punta, this.t * 3 + cuenta, _cd.setHex(est.chispa));
+      if (brasas < 3 && Math.random() < dt * (est.brasa * 6 + nD * 2 + esp * 30)) {
+        brasas++;
+        this.chispas.soltar(x + rnd(0.1), 0.8, z + 0.3, rnd(0.8), 1 + Math.random() * 1.5, 2 + Math.random() * 2, 0.35, esp ? 0.16 : 0.1, nD && Math.random() < 0.5 ? 0xFFC04A : est.chispa);
+      }
+    }
+    this.flechas.count = n;
+    this.flechas.instanceMatrix.needsUpdate = true;
+    if (this.flechas.instanceColor) this.flechas.instanceColor.needsUpdate = true;
+    if (n > 0 && dt > 0 && sim.fase === 'jugando') { /* cada arco, su silbido; la cadencia lo aprieta */
+      this.sonar('flecha', est.tono * (1 + 0.03 * nC), 1 + 0.08 * nC);
+      if (est.rayo) this.sonar('rayo', 1.4);
+      else if (est.abanico) this.sonar('rayo', 1.9, 0.9);
+      else if (est.lluvia) this.sonar('brillo', 1.5);
+    }
+  }
+
+  /* Impactos anotados por la simulación: estrella de golpe, chispa de gema, anillo, rayo, lluvia dorada y números. */
+  golpear(sim) {
+    const g = sim.golpes;
+    this.empujes.length = 0;
+    if (!g || !g.length) return;
+    const e = sim.esc, est = ESTILOS[e.arco] || ESTILOS[0], arco = ARCOS[e.arco];
+    const nD = Math.min(e.nDano | 0, 6);
+    for (let i = 0; i < g.length; i++) {
+      const v = g[i], esp = v.esp ? 1 : 0;
+      const kR = (VIS[v.r | 0] || VIS[0]).flecha, gordo = esp ? 2.2 : 1;
+      const y = v.c === 'j' ? 1.6 : v.c === 'c' ? 0.9 : 0.7;
+      const tam = est.flash * kR * gordo * (1 + 0.12 * nD);
+      this.estrella(v.x + rnd(0.15), y + rnd(0.15), v.z + 0.25, tam * 1.7, 0.16, esp ? 0xFFF8E7 : est.chispa);
+      this.flash(v.x, y + 0.1, v.z + 0.35, tam * (v.c === 'c' ? 2.4 : 1.8), 0.14 + 0.06 * esp, v.c === 'c' ? 0xFFE9A8 : est.chispa);
+      const nCh = est.nChispa + (nD ? 1 : 0) + esp * 5;
+      for (let k = 0; k < nCh; k++) {
+        this.chispas.soltar(v.x, y, v.z, rnd(2.5 * gordo), 2 + Math.random() * 3 * gordo, 1 + Math.random() * 3, 0.35, 0.11 + 0.015 * nD + 0.05 * esp, nD && k === 0 ? 0xFFC04A : est.chispa);
+      }
+      if (est.onda && !esp) {
+        const d = est.onda * kR * 1.6;
+        this.suelo.soltar(v.x, 0.06, v.z, 0.3, 1, 0.3, d, 1, d, 0.22, arco.color, 0.85);
+      }
+      if (est.rayo) this.haces.soltar(v.x, 0.76, v.z, 0.2 * kR, 1, -v.z, 0.02, 1, -v.z, 0.16, est.estela, 0.7);
+      if (est.lluvia) {
+        this.columnas.soltar(v.x, 0, v.z, 0.16 * kR, 5, 0.16 * kR, 0.02, 5, 0.02, 0.2, 0xFFE08A, 0.85);
+        this.chispas.soltar(v.x + rnd(0.4), 3 + Math.random() * 2, v.z + rnd(0.4), 0, -6, 0, 0.45, 0.14, 0xFFE08A);
+      }
+      if (esp) { /* tiro de campeón: anillos gordos, columna, nube, empujón y temblor leve */
+        this.suelo.soltar(v.x, 0.06, v.z, 0.5, 1, 0.5, 4.2, 1, 4.2, 0.32, 0xFFB000, 0.95);
+        this.suelo.soltar(v.x, 0.07, v.z, 0.3, 1, 0.3, 2.6, 1, 2.6, 0.4, 0xFFF8E7, 0.9);
+        this.columnas.soltar(v.x, 0, v.z, 0.9, 4, 0.9, 0.15, 6, 0.15, 0.28, 0xFFD34D, 0.9);
+        this.nube(v.x, 0.8, v.z + 0.1, 2.4, 0.3, 0xFFE08A, 0.8);
+        this.esc.sacudir(0.22);
+        this.sonar('golpazo', 0.9 + Math.random() * 0.3);
+        if (this.empujes.length < 6) this.empujes.push(v);
+        this.flotarEn(v.x, y + 1, v.z, cifra(v.d), 'dano gordo');
+      } else {
+        this.danoAcc += v.d; this.danoX = v.x; this.danoZ = v.z;
+      }
+      this.sonar('clava', est.tono * (v.c === 'j' ? 0.7 : 1), 0.7 + 0.1 * nD);
+    }
+    g.length = 0;
+    /* con cofres de daño, los números saltan (agrupados para no llenar la pantalla) */
+    if (nD > 0 && this.danoAcc > 0 && this.t >= this.tNum) {
+      this.flotarEn(this.danoX + rnd(0.3), 1.5, this.danoZ, cifra(this.danoAcc), 'dano');
+      this.tNum = this.t + 0.16;
+      this.danoAcc = 0;
+    } else if (nD === 0) this.danoAcc = 0;
+  }
+
+  /* Convierte los eventos de la simulación en partículas, textos, sonidos y sacudidas. */
+  consumir(sim) {
+    const ev = sim.eventos, hud = this.hud, xd = this.xd;
+    let barril = null, humos = 0;
+    for (let i = Math.max(0, ev.length - 240); i < ev.length; i++) {
+      const v = ev[i];
+      switch (v.t) {
+        case 'baja': {
+          /* los monstruos salen despedidos: hacia atrás con las flechas, en abanico con barriles y tiros de campeón */
+          let vx = rnd(1.4), vz = -(1.5 + Math.random() * 2.5), alto = 1.3 + Math.random() * 0.8, dur = 0.46;
+          if (v.choque) vz = -1;
+          else if (barril && (v.x - barril.x) * (v.x - barril.x) + (v.z - barril.z) * (v.z - barril.z) < RADIO_BARRIL * RADIO_BARRIL * 1.2) {
+            const dx = v.x - barril.x, dz = v.z - barril.z, d = Math.hypot(dx, dz) || 1;
+            vx = dx / d * 7; vz = dz / d * 7; alto = 2.6 + Math.random(); dur = 0.65;
+          } else for (const p of this.empujes) {
+            if (Math.abs(v.x - p.x) < 1.3 && Math.abs(v.z - p.z) < 1.8) { vx = rnd(3.5); vz = -(6 + Math.random() * 3); alto = 2.2 + Math.random() * 0.8; dur = 0.58; break; }
+          }
+          if (this.moribundos.length < MAX_MORIBUNDOS) {
+            this.moribundos.push({ elite: v.elite, modelo: v.modelo, x: v.x, z: v.z, t: 0, fase: Math.random(), vx, vz, alto, dur, giro: (Math.random() < 0.5 ? -1 : 1) * (7 + Math.random() * 4) });
+          }
+          if (!v.choque) {
+            if (humos < 6) { /* «puf»: nubecita y estrella */
+              humos++;
+              this.nube(v.x, 0.55, v.z + 0.1, 1.25, 0.26, 0xFFF8E7, 0.7);
+              if (humos < 4) this.estrella(v.x + rnd(0.3), 1.2, v.z, 0.75, 0.24, 0xFFD34D, 1.5);
+            }
+            /* El oro por baja es una fracción: vuela una moneda cada vez que se junta una entera. */
+            this.oroPend += v.oro === undefined ? (v.elite ? 5 : 1) : v.oro;
+            for (let k = 0; k < 5 && this.oroPend >= 1; k++) {
+              this.oroPend -= 1;
+              this.monedas.soltar(v.x, 0.6, v.z, rnd(2), 4 + Math.random() * 3, rnd(2), 0.7, 0.3);
+              this.sonar('moneda');
+            }
+            if (this.oroPend > 6) this.oroPend = 6;
+            this.sonar('baja');
+            if (v.elite) {
+              this.esc.sacudir(0.3); this.sonar('punado');
+              this.suelo.soltar(v.x, 0.06, v.z, 0.4, 1, 0.4, 3, 1, 3, 0.3, 0xFFB000, 0.95);
+              this.nube(v.x, 0.9, v.z, 2.4, 0.34, 0xFFF8E7, 0.6);
+              this.flash(v.x, 1.2, v.z + 0.3, 3, 0.3, 0xFFE9A8);
+              for (let k = 0; k < 5; k++) this.estrella(v.x + rnd(1), 1 + Math.random(), v.z + rnd(0.4), 0.8, 0.35, k % 2 ? 0xFFD34D : 0xFFF8E7, 1.5);
+            }
+          }
+          break;
+        }
+        case 'impacto': /* esquirla de oro que salta del cofre */
+          this.astillas.soltar(v.x + rnd(0.6), 0.9, v.z + 0.5, rnd(3), 3 + Math.random() * 2, 1 + Math.random() * 2, 0.45, 0.2, 0xFFD27A);
+          this.sonar('madera');
+          break;
+        case 'cofre': /* el cofre revienta en esquirlas de oro y rubí */
+          for (let k = 0; k < 26; k++) this.astillas.soltar(v.x + rnd(0.5), 0.7, v.z, rnd(5), 4 + Math.random() * 5, rnd(4), 0.8, 0.3, k % 3 ? 0xFFD27A : 0xE8123C);
+          for (let k = 0; k < 8; k++) this.monedas.soltar(v.x, 0.8, v.z, rnd(3), 5 + Math.random() * 3, rnd(3), 0.9, 0.32);
+          this.columnas.soltar(v.x, 0, v.z, 1.4, 4, 1.4, 0.2, 7, 0.2, 0.4, 0xFFB000, 0.85);
+          this.suelo.soltar(v.x, 0.06, v.z, 0.5, 1, 0.5, 3.4, 1, 3.4, 0.35, 0xFFB000, 0.95);
+          this.nube(v.x, 0.8, v.z + 0.1, 2.6, 0.3, 0xFFF8E7, 0.5);
+          this.estrella(v.x, 1.6, v.z, 2.4, 0.4, 0xFFD34D, 1.5);
+          for (let k = 0; k < 6; k++) this.estrella(v.x + rnd(1.3), 1 + Math.random() * 1.2, v.z + rnd(0.3), 0.7, 0.4 + Math.random() * 0.2, k % 2 ? 0xFFB000 : 0xFFF8E7, 2);
+          this.flash(v.x, 1.2, v.z + 0.4, 5, 0.45, 0xFFF3C4);
+          for (let k = 0; k < 4; k++) this.flash(v.x + rnd(1.2), 0.8 + Math.random() * 1.4, v.z + 0.3, 1.8, 0.3 + Math.random() * 0.25, k % 2 ? 0xFFB0C8 : 0xFFE9A8);
+          this.flotarEn(v.x, 2, v.z, v.texto, 'ambar');
+          this.esc.sacudir(0.4);
+          this.sonar('cofre'); this.sonar('punado');
+          break;
+        case 'cofrePerdido':
+          this.flotarEn(v.x, 1.5, -1, '¡Perdido!', 'roja');
+          this.sonar('opaco');
+          if (this.cofresIdos.length < 3) this.cofresIdos.push({ x: v.x, z: v.z });
+          break;
+        case 'barril': { /* ¡PUM! de tebeo: nubes de colores planos, anillos gordos, estrellas y confeti */
+          barril = v;
+          for (let k = 0; k < 30; k++) this.astillas.soltar(v.x, 0.6, v.z, rnd(8), 3 + Math.random() * 8, rnd(8), 0.8, 0.34, k % 2 ? 0xF03A2E : 0xFFB000);
+          this.suelo.soltar(v.x, 0.06, v.z, 0.6, 1, 0.6, RADIO_BARRIL * 2.2, 1, RADIO_BARRIL * 2.2, 0.4, 0xFFB000, 0.95);
+          this.suelo.soltar(v.x, 0.07, v.z, 0.4, 1, 0.4, RADIO_BARRIL * 1.4, 1, RADIO_BARRIL * 1.4, 0.5, 0xFFF8E7, 0.9);
+          this.nube(v.x, 1.1, v.z, 4.6, 0.32, 0xFFE45C, 0.4);
+          for (let k = 0; k < 7; k++) {
+            const an = k / 7 * 6.283 + Math.random() * 0.5;
+            this.nube(v.x + Math.cos(an) * 1.5, 0.8 + Math.random() * 0.8, v.z + Math.sin(an) * 0.9, 2.2 + Math.random() * 0.8, 0.42 + Math.random() * 0.16, HUMO_BARRIL[k % 3], 0.9);
+          }
+          for (let k = 0; k < 6; k++) {
+            const an = k / 6 * 6.283;
+            this.estrella(v.x + Math.cos(an) * 2.2, 1.2 + Math.sin(an) * 0.9, v.z + 0.2, 1.1, 0.36, k % 2 ? 0xFFF8E7 : 0xFFD34D, 1);
+          }
+          this.flash(v.x, 1.2, v.z + 0.5, 7, 0.35, 0xFFE9A8);
+          this.esc.sacudir(0.8);
+          hud.destello('#FFB000');
+          this.sonar('barril');
+          break;
+        }
+        case 'puerta':
+          this.flotarEn(xd, 3.2, 0, '+' + v.valor, 'mia');
+          this.suelo.soltar(xd, 0.06, 0, 0.6, 1, 0.6, 2.6, 1, 2.6, 0.3, 0x14BFC0, 0.85);
+          this.sonar('puerta', 1 + Math.min(v.valor, 10) * 0.04);
+          /* el cartel cruzado salta girando y revienta en confeti */
+          if (this.saltos.length < 8) this.saltos.push({ x: v.x, valor: v.valor, t: 0 });
+          break;
+        case 'arco': { /* arma nueva de un cofre: momento de PREMIO (placa «Gran Premio», sin parar) */
+          const color = colorCss(ARCOS[v.arco].color);
+          hud.premio(ARCOS[v.arco].nombre, '¡Arco nuevo!');
+          hud.destello(color);
+          this.esc.sacudir(0.3);
+          this.zum = Math.max(this.zum, 0.5);
+          this.sonar('arco');
+          this.columnas.soltar(xd, 0, 0, 2.2, 6, 2.2, 0.4, 9, 0.4, 0.6, ARCOS[v.arco].color, 0.85);
+          this.suelo.soltar(xd, 0.06, 0, 0.6, 1, 0.6, 5, 1, 5, 0.5, ARCOS[v.arco].color, 0.95);
+          for (let k = 0; k < 16; k++) this.astillas.soltar(xd + rnd(1), 1, rnd(1), rnd(4), 5 + Math.random() * 4, rnd(4), 0.8, 0.26, ARCOS[v.arco].color);
+          for (let k = 0; k < 7; k++) {
+            const an = k / 7 * 6.283;
+            this.estrella(xd + Math.cos(an) * 1.8, 1.5 + Math.sin(an) * 0.9, 0.2, 0.9, 0.5, k % 2 ? ARCOS[v.arco].color : 0xFFF8E7, 1.5);
+          }
+          this.flash(xd, 1.6, 0.4, 5, 0.5, 0xFFFFFF);
+          break;
+        }
+        case 'bonus': { /* cofre de cadencia o de daño: se enciende el escuadrón (y se queda encendido) */
+          const color = v.clase === 'cadencia' ? 0x8C5BFF : 0xFFB000;
+          this.columnas.soltar(xd, 0, 0, 1.8, 5, 1.8, 0.3, 8, 0.3, 0.5, color, 0.85);
+          this.suelo.soltar(xd, 0.06, 0, 0.5, 1, 0.5, 4, 1, 4, 0.4, color, 0.95);
+          for (let k = 0; k < 12; k++) this.chispas.soltar(xd + rnd(1), 0.6 + Math.random(), rnd(0.8), rnd(3), 4 + Math.random() * 4, rnd(3), 0.6, 0.14, color);
+          for (let k = 0; k < 4; k++) this.estrella(xd + rnd(1.4), 1 + Math.random() * 1.2, 0.2, 0.8, 0.45, color, 1.8);
+          this.sonar('bonus', v.clase === 'cadencia' ? 1.5 : 0.75);
+          break;
+        }
+        case 'especial': { /* tiro de campeón: el héroe que dispara da un respingo y saca una estrella */
+          const hs = this.sold[3].length ? this.sold[3] : this.sold[2];
+          if (hs.length) {
+            const s = hs[this.turnoEsp++ % hs.length], x = xd + s.x;
+            s.tiro = 0.4;
+            this.estrella(x, 1.3, s.z - 0.6, 2.4, 0.22, 0xFFD34D);
+            this.suelo.soltar(x, 0.06, s.z, 0.6, 1, 0.6, 3, 1, 3, 0.3, 0xFFB000, 0.9);
+          }
+          this.sonar('especial', 1.5);
+          this.sonar('rayo', 0.7, 1.5);
+          break;
+        }
+        case 'pierde':
+          this.flotarEn(v.x, 1.6, v.z, '-' + v.n, 'roja');
+          for (let k = 0; k < 4; k++) this.astillas.soltar(v.x, 0.7, v.z, rnd(3), 3 + Math.random() * 3, rnd(3), 0.5, 0.22, 0x14BFC0);
+          this.nube(v.x, 0.6, v.z + 0.1, 1.1, 0.26, 0x7FF3F0, 0.8);
+          this.sonar('muerte');
+          break;
+        case 'zarpazo':
+          this.esc.sacudir(0.4); this.sonar('opaco');
+          this.estrella(v.x, 1.2, v.z + 0.8, 1.6, 0.2, 0xFF7A6E);
+          break;
+        case 'jefe': hud.anunciar('¡' + this.jefeNombre + '!', '#F03A2E'); this.esc.sacudir(0.45); this.sonar('roca'); break;
+        case 'jefeGolpe':
+          this.esc.sacudir(0.65); this.sonar('roca'); this.tAtaque = this.accionJefe(['Attack01', 'Attack02'], true);
+          this.suelo.soltar(xd, 0.06, -0.6, 0.6, 1, 0.6, 4.5, 1, 4.5, 0.35, 0xF03A2E, 0.9);
+          this.estrella(xd, 1.4, -0.8, 2.6, 0.24, 0xFF7A6E);
+          break;
+        case 'victoria':
+          this.tAtaque = 0; this.accionJefe(['Die'], true); this.esc.sacudir(0.85);
+          hud.destello('#FFF8E7');
+          this.sonar('victoria');
+          if (sim.jefe) {
+            for (let k = 0; k < 30; k++) this.monedas.soltar(sim.jefe.x + rnd(1), 1.5, sim.jefe.z, rnd(5), 5 + Math.random() * 6, rnd(4) + 2, 1.2, 0.36);
+            for (let k = 0; k < 8; k++) {
+              const an = k / 8 * 6.283;
+              this.estrella(sim.jefe.x + Math.cos(an) * 2.4, 2.2 + Math.sin(an) * 1.4, sim.jefe.z + 0.3, 1.4, 0.6, k % 2 ? 0xFFD34D : 0xFFF8E7, 1);
+            }
+            this.nube(sim.jefe.x, 1.2, sim.jefe.z + 0.4, 4.5, 0.5, 0xFFF8E7, 0.5);
+            this.flash(sim.jefe.x, 2.2, sim.jefe.z + 0.8, 8, 0.6, 0xFFF3C4);
+          }
+          break;
+        case 'derrota': this.esc.sacudir(0.6); hud.destello('#F03A2E'); this.sonar('derrota'); break;
+      }
+    }
+    ev.length = 0;
+  }
+
+  /* Línea de corte del detalle: los monstruos con z mayor van con detalle completo. Se cuenta la horda
+     por franjas de un metro desde el escuadrón y se corta donde se acaba el cupo (o en Z_LOD). */
+  corteDetalle(sim) {
+    const bins = this.bins;
+    bins.fill(0);
+    for (const m of sim.monstruos) {
+      if (!m.vivo || m.elite || m.z < Z_OCULTO) continue;
+      const b = Math.floor(-m.z);
+      bins[b < 0 ? 0 : b > 63 ? 63 : b]++;
+    }
+    let acc = 0;
+    for (let b = 0; b < -Z_LOD; b++) {
+      if (acc + bins[b] > this.maxCerca) return -b;
+      acc += bins[b];
+    }
+    return Z_LOD;
+  }
+
+  /* Destellos de las joyas fijas (raíles y portal), de las monedas en vuelo y los efímeros. */
+  brillar(dt) {
+    const t = this.t, D = this.destellos, P = this.puntos;
+    for (let k = 0; k < P.length; k++) {
+      const d = Math.pow(Math.max(0, Math.sin(t * 1.9 + k * 1.7)), 14);
+      if (d > 0.04) D.poner(P[k][0], P[k][1], P[k][2], 1.3 * P[k][3] * d, t * 0.6 + k, C_HIELO);
+    }
+    const md = this.monedas.d;
+    for (let i = 0; i < this.monedas.max; i += 3) {
+      const k = i * 9;
+      if (md[k + 6] > 0.1) {
+        const d = Math.pow(Math.abs(Math.sin(md[k + 8] * 1.3)), 6);
+        if (d > 0.1) D.poner(md[k], md[k + 1] + 0.1, md[k + 2] + 0.15, 0.9 * d, md[k + 8], C_ORO);
+      }
+    }
+    let n = 0;
+    for (const f of this.flashes) {
+      f.t += dt;
+      const u = f.t / f.dur;
+      if (u >= 1) continue;
+      this.flashes[n++] = f;
+      D.poner(f.x, f.y, f.z, f.tam * (1 - u * u), t * 4 + f.x, _cd.setHex(f.color));
+    }
+    this.flashes.length = n;
+  }
+
+  dibujar(sim, dt) {
+    const e = sim.esc, hud = this.hud, E = this.esc;
+    if (this.calidadVista !== joyas.calidad) this.revestir();
+    this.t += dt;
+    const t = this.t;
+    /* Lo que ya ha pasado de largo sigue bajando a la velocidad de las piezas; el suelo no se mueve. */
+    const dzPieza = sim.fase === 'jugando' ? VEL_AVANCE * dt : 0;
+    this.sincronizar(sim);
+    this.formar(e);
+    const xd = this.xd;
+    if (dt > 0) {
+      const v = (xd - this.xAnt) / dt;
+      this.xAnt = xd;
+      this.velLado += (v - this.velLado) * Math.min(1, dt * 12);
+    }
+    for (const c of this.capas) c.empezar();
+    this.destellos.empezar(E.camara);
+    this.golpear(sim);
+    this.consumir(sim);
+    this.nSombras = 0;
+    hud.comenzar();
+    for (const h of this.hordas) h.empezar();
+    for (const h of this.hEsc) h.empezar();
+
+    /* Monstruos vivos y los que acaban de morir (salen despedidos como muñecos).
+       Horda: detalle completo en las filas cercanas, geometría simplificada en el resto.
+       Cada uno anda a botes (se estira arriba, se aplasta al caer) y se chafa al recibir un flechazo;
+       _vv y _tg son apuntes de la vista sobre el monstruo: la simulación no los lee. */
+    const corte = this.corteDetalle(sim);
+    let cerca = 0, lejos = 0;
+    for (const m of sim.monstruos) {
+      if (!m.vivo) continue;
+      const i = this.infoDe(m.elite, m.modelo);
+      if (!i) continue;
+      if (m._vv !== undefined && m.vida < m._vv - 1e-9) m._tg = T_GOLPE;
+      m._vv = m.vida;
+      let w = 0;
+      if (m._tg > 0) { m._tg -= dt; w = Math.max(0, m._tg) / T_GOLPE; }
+      const bote = Math.abs(Math.sin(t * (m.elite ? 3.6 : 5) + m.fase * 6.28));
+      const ky = 1 + (bote - 0.5) * 0.16 - w * 0.3, kx = 1 - (bote - 0.5) * 0.08 + w * 0.22;
+      if (m.elite) {
+        const s = i.esc * (m.talla || 1);
+        blando(i.h, m.x, i.y + bote * 0.1, m.z, m.z > -9 ? limitar((e.x - m.x) * 0.3, -0.9, 0.9) : 0, s * kx, s * ky, t / i.dur + m.fase);
+        this.sombra(m.x, m.z, 1.9, SOMBRA_ENEMIGA);
+        if (m.z > Z_PORTAL + 0.5) { /* sin rótulo hasta que sale por la boca */
+          const p = E.proyectar(m.x, i.y + i.alto + 0.5, m.z);
+          if (p) hud.etiqueta(p.x, p.y, cifra(m.vida), 'roja');
+        }
+        continue;
+      }
+      if (m.z < Z_OCULTO) continue; /* aún detrás de la boca */
+      const talla = m.talla || 1, s = i.esc * talla;
+      const x = m.x + m.ox * ENSANCHE;
+      const giro = m.z > -9 ? limitar((e.x - x) * 0.3, -0.9, 0.9) : 0;
+      const y = i.y + bote * 0.09;
+      if (m.z > corte) {
+        blando(i.h, x, y, m.z, giro, s * kx, s * ky, t / i.dur + m.fase);
+        this.sombra(x, m.z, 0.95 * talla, SOMBRA_ENEMIGA);
+        cerca++;
+      } else {
+        blando(i.lod, x, y, m.z, giro, s * kx, s * ky, t / i.dur + m.fase);
+        /* lejos, una mancha más ancha por cada dos monstruos: en la masa se funden igual */
+        if (m.fase < 0.5) this.sombra(x, m.z, 1.3 * talla, SOMBRA_ENEMIGA);
+        lejos++;
+      }
+    }
+    this.enHorda = cerca + lejos;
+    this.enCerca = cerca;
+    let n = 0, cercaMorib = cerca;
+    for (const d of this.moribundos) {
+      d.t += dt;
+      const u = d.t / d.dur;
+      if (u >= 1) continue;
+      this.moribundos[n++] = d;
+      const i = this.infoDe(d.elite, d.modelo);
+      if (!i) continue;
+      const x = d.x + d.vx * d.t, z = d.z + d.vz * d.t;
+      let h = i.h;
+      if (!d.elite) {
+        if (z < Z_OCULTO) continue;
+        if (i.lod && (z <= corte || cercaMorib >= this.maxCerca + CERCA_MORIB)) h = i.lod;
+        else cercaMorib++;
+      }
+      /* se hincha del susto, sale volando estirado dando vueltas y se encoge hasta desaparecer */
+      const k = u < 0.18 ? 1 + 0.35 * u / 0.18 : 1.35 * (1 - (u - 0.18) / 0.82);
+      const est = Math.sin(u * Math.PI);
+      blando(h, x, i.y + est * d.alto, z, u * (d.giro || 7), i.esc * k * (1 - 0.14 * est), i.esc * k * (1 + 0.32 * est), d.fase);
+    }
+    this.moribundos.length = n;
+
+    /* Escuadrón: pocos soldados con rango, plantados en postura de tiro; solo corren al desplazarse de lado. */
+    this.dibujarEscuadron(sim, dt);
+    for (const h of this.hordas) h.acabar();
+    for (const h of this.hEsc) h.acabar();
+    for (const m of this.eqTodo) m.instanceMatrix.needsUpdate = true;
+
+    /* Flechas: cada arco con su disparo; más grandes las de los rangos altos; gigante el tiro de campeón. */
+    this.dibujarFlechas(sim, dt);
+
+    /* Puertas de tropa: píldoras de zafiro que bajan escalonadas por su carril. Las que no se cogen
+       siguen bajando hasta salir de pantalla; las cogidas saltan, giran y revientan en esquirlas. */
+    for (const p of this.puertasAnt) {
+      if (!p.vivo && Math.abs(p.x - e.x) >= ANCHO_CARRIL / 2 + 0.05 && this.fantasmas.length < 24) {
+        this.fantasmas.push({ x: p.x, z: p.z, valor: p.valor });
+      }
+    }
+    this.puertasAnt.length = 0;
+    for (const p of this.paneles.values()) p.count = 0;
+    this.nMarcos = 0;
+    let idx = 0;
+    for (const p of sim.puertas) {
+      if (!p.vivo) continue;
+      this.puertasAnt.push(p);
+      this.cartel(p.x, 0, p.z, 0, 1 + 0.03 * Math.sin(t * 4 + p.z * 0.5), p.valor);
+      idx++;
+      if (p.z > -36) { /* algún destello en estrella sobre la placa */
+        const d = Math.pow(Math.max(0, Math.sin(t * 2.4 + idx * 1.9)), 10);
+        this.destellos.poner(p.x + 0.62, 1.14, p.z + 0.25, 1.25 * d, t * 0.7, C_HIELO);
+      }
+    }
+    n = 0;
+    for (const f of this.fantasmas) {
+      f.z += dzPieza;
+      if (f.z > Z_FUERA) continue;
+      this.cartel(f.x, 0, f.z, 0, 1, f.valor);
+      this.fantasmas[n++] = f;
+    }
+    this.fantasmas.length = n;
+    n = 0;
+    for (const s of this.saltos) {
+      s.t += dt;
+      const u = s.t / T_SALTO;
+      if (u >= 1) { this.confetiCartel(s.x, s.valor); continue; }
+      this.saltos[n++] = s;
+      this.cartel(s.x, 1.5 * Math.sin(u * Math.PI / 2), -0.2, u * u * Math.PI * 2, 1 + 0.35 * Math.sin(u * Math.PI), s.valor);
+    }
+    this.saltos.length = n;
+    for (const p of this.paneles.values()) p.instanceMatrix.needsUpdate = true;
+    this.marcos.count = this.nMarcos;
+    this.marcos.instanceMatrix.needsUpdate = true;
+    this.placas.count = this.nMarcos;
+    this.placas.instanceMatrix.needsUpdate = true;
+    if (this.placas.instanceColor) this.placas.instanceColor.needsUpdate = true;
+    this.barrido.count = this.nMarcos;
+    this.barrido.instanceMatrix.needsUpdate = true;
+    this.tBarrido.offset.x = -t * 0.45;   /* el brillo recorre la placa */
+
+    /* Cofres (los perdidos pasan de largo, ya sin cifra) y barriles. Los cofres dan botecitos de «cógeme»
+       y se chafan con cada flechazo; los barriles se bambolean. Rubíes y aros destellan de vez en cuando. */
+    let k = 0;
+    for (const c of sim.cofres) {
+      if (!c.vivo || k >= this.cofres.length) continue;
+      const g = this.cofres[k++], w = c.temblor / 0.15, b = Math.abs(Math.sin(t * 4 + c.x));
+      g.visible = true;
+      g.position.set(c.x, b * 0.12, c.z);
+      g.rotation.z = Math.sin(t * 70) * c.temblor * 0.7;
+      g.scale.set(1 + w * 0.2 - (b - 0.5) * 0.06, 1 - w * 0.22 + (b - 0.5) * 0.12, 1 + w * 0.2 - (b - 0.5) * 0.06);
+      this.sombra(c.x, c.z, 2.2);
+      if (c.z > Z_OCULTO) {
+        this.destellos.poner(c.x, 0.64, c.z + 0.8, 1.5 * Math.pow(Math.max(0, Math.sin(t * 3 + c.x)), 8), t, C_ROSA);
+        this.destellos.poner(c.x + 0.35, 1.45, c.z + 0.35, 1.2 * Math.pow(Math.max(0, Math.sin(t * 3 + 2.1 + c.x)), 8), -t, C_ORO);
+      }
+      if (c.z > Z_PORTAL + 0.5) {
+        const p = E.proyectar(c.x, 2.1, c.z);
+        if (p) hud.etiqueta(p.x, p.y, cifra(c.vida), 'ambar');
+      }
+    }
+    n = 0;
+    for (const c of this.cofresIdos) {
+      c.z += dzPieza;
+      if (c.z > Z_FUERA) continue;
+      this.cofresIdos[n++] = c;
+      if (k >= this.cofres.length) continue;
+      const g = this.cofres[k++];
+      g.visible = true;
+      g.position.set(c.x, 0, c.z);
+      g.rotation.z = 0;
+      g.scale.set(1, 1, 1);
+      this.sombra(c.x, c.z, 2.2);
+    }
+    this.cofresIdos.length = n;
+    for (; k < this.cofres.length; k++) this.cofres[k].visible = false;
+    k = 0;
+    for (const b of sim.barriles) {
+      if (!b.vivo || k >= this.barriles.length) continue;
+      const g = this.barriles[k++], lat = Math.sin(t * 6 + b.x);
+      g.visible = true;
+      g.position.set(b.x, Math.abs(lat) * 0.06, b.z);
+      g.rotation.y = t * 1.5;
+      g.rotation.z = lat * 0.12;
+      g.scale.set(1 - Math.abs(lat) * 0.04, 1 + Math.abs(lat) * 0.08, 1 - Math.abs(lat) * 0.04);
+      this.sombra(b.x, b.z, 1.5);
+      if (b.z > Z_OCULTO) this.destellos.poner(b.x + 0.42, 0.92, b.z + 0.45, 1.1 * Math.pow(Math.max(0, Math.sin(t * 4 + b.x)), 10), t, C_ORO);
+      /* la mecha chisporrotea */
+      if (dt > 0 && Math.random() < dt * 8) this.chispas.soltar(b.x, 1.45, b.z, rnd(1), 1.5 + Math.random(), rnd(1), 0.3, 0.1, 0xFFE45C);
+    }
+    for (; k < this.barriles.length; k++) this.barriles[k].visible = false;
+
+    /* Jefe: sale de la boca a la carrera y frena en su sitio (solo dibujo; la simulación no cambia).
+       Sus gemas giran a su alrededor y, con cada flechazo, se encienden y sueltan un destello. */
+    const j = sim.jefe, bj = this.jefe;
+    if (j && bj) {
+      if (!bj.objeto.visible) {
+        bj.objeto.visible = true;
+        this.accionJefe(ANDAR, false);
+        this.tJefe = 0;
+        this.saltoJefe = Math.min(0, Z_PORTAL - 1.5 - j.z);
+      }
+      this.tJefe += dt;
+      const u = Math.min(1, this.tJefe / 1.3), zj = j.z + this.saltoJefe * (1 - u) * (1 - u);
+      bj.objeto.position.set(j.x, 0, zj);
+      /* cada flechazo lo chafa un poco, como un muñeco de goma */
+      const sj = this.escJefe, gj = j.golpeado;
+      bj.objeto.scale.set(sj * (1 + gj * 0.9), sj * (1 - gj * 0.6), sj * (1 + gj * 0.9));
+      if (bj.gemas) {
+        bj.gemas.rotation.y = t * 0.9;
+        bj.gemas.material.emissiveIntensity = 0.12 + gj * 9;
+      }
+      if (this.matJefe) this.matJefe.emissive.setRGB(gj * 2.2, gj * 0.9, gj * 0.7);
+      if (j.vivo) {
+        const pulso = Math.pow(Math.max(0, Math.sin(t * 2.2)), 10);
+        this.destellos.poner(j.x, bj.alto * sj * 1.14, zj + 0.3, 1.6 * pulso + gj * 30, t * 1.5, C_ROSA);
+      }
+      if (this.tAtaque > 0) { this.tAtaque -= dt; if (this.tAtaque <= 0 && j.vivo) this.accionJefe(ANDAR, false); }
+      bj.mixer.update(dt);
+      this.sombra(j.x, zj, 4.4, SOMBRA_ENEMIGA);
+      if (j.vivo) {
+        const p = E.proyectar(j.x, bj.alto * this.escJefe + 0.7, zj);
+        if (p) hud.etiqueta(p.x, p.y, cifra(j.vida), 'jefe');
+      }
+      hud.jefe(j.vida / j.vidaMax, this.jefeNombre);
+    } else hud.jefe(-1, '');
+
+    hud.terminar();
+    this.sombras.count = this.nSombras;
+    this.sombras.instanceMatrix.needsUpdate = true;
+    if (this.sombras.instanceColor) this.sombras.instanceColor.needsUpdate = true;
+    this.monedas.actualizar(dt, 0);
+    this.astillas.actualizar(dt, 0);
+    this.chispas.actualizar(dt, 0);
+    for (const c of this.capas) c.acabar(dt);
+    this.brillar(dt);
+    this.destellos.acabar();
+
+    /* Golpe de cámara de los ascensos: un pequeño acercamiento que se suelta solo. */
+    if (this.zum > 0) {
+      this.zum = Math.max(0, this.zum - dt * 2.5);
+      E.camara.fov = this.fov0 - this.zum * 5;
+      E.camara.updateProjectionMatrix();
+    }
+  }
+}

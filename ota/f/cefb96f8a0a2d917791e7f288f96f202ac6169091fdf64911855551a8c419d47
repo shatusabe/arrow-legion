@@ -1,0 +1,310 @@
+/* Tacto de juguete para la interfaz HTML: un único <canvas> 2D superpuesto con una piscina fija de
+   partículas reutilizadas (estrellitas, bolitas, confeti, anillos y monedas que vuelan), el
+   aplastamiento de los botones al pulsarlos, el temblor de «no», la cortinilla redonda y la vibración.
+   No depende de nada: lo usan hud.js y pantallas.js. Solo consume fotogramas mientras hay algo vivo. */
+const PI2 = Math.PI * 2;
+const MAX = 160;
+const TINTA = '#3B2314';
+const BOLA = 0, ESTRELLA = 1, PAPEL = 2, ANILLO = 3, MONEDA = 4;
+
+export const COLORES = {
+  mio: ['#14BFC0', '#7FF3F0', '#FFF8E7'],
+  premio: ['#FFB000', '#FFE27A', '#FFF8E7'],
+  gris: ['#B9AE9C', '#EDE4D2'],
+  rojo: ['#F03A2E', '#FF9A8E', '#FFF8E7'],
+  fiesta: ['#14BFC0', '#FFB000', '#FFF8E7', '#F03A2E', '#EFD772'],
+};
+
+/* Estrella de cinco puntas de radio 1. */
+const PUNTAS = [];
+for (let i = 0; i < 10; i++) {
+  const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.45 : 1;
+  PUNTAS.push(Math.cos(a) * r, Math.sin(a) * r);
+}
+
+function coloresDe(el) {
+  if (el.matches('.sinoro,.tope,.cerrado')) return COLORES.gris;
+  if (el.matches('.premio')) return COLORES.premio;
+  if (el.matches('.gris')) return COLORES.gris;
+  if (el.matches('.nivel')) return COLORES.fiesta;
+  return COLORES.mio;
+}
+
+class Tacto {
+  constructor() {
+    this.marco = null; this.lienzo = null; this.g = null; this.cortinaEl = null;
+    this.p = [];
+    for (let i = 0; i < MAX; i++) {
+      this.p.push({ v: false, tipo: 0, x: 0, y: 0, vx: 0, vy: 0, g: 0, t: 0, dur: 1, tam: 1, giro: 0, vg: 0, color: '#fff', x0: 0, y0: 0, x1: 0, y1: 0, cx: 0, cy: 0, fn: null });
+    }
+    this.cursor = 0;
+    this.andando = false; this.nuevas = false; this.ult = 0;
+    this.w = 1; this.h = 1; this.dpr = 1;
+    this.toque = { x: 0, y: 0, t: -1e9 };
+    this.apretado = null;
+    this.instalado = false;
+    this._cuadro = t => this.cuadro(t);
+  }
+
+  listo() {
+    if (this.g) return true;
+    if (this.marco) return false;
+    this.marco = document.getElementById('marco');
+    if (!this.marco) { this.marco = null; return false; }
+    this.cortinaEl = document.getElementById('cortina');
+    let c = document.getElementById('chispas');
+    if (!c) {
+      c = document.createElement('canvas');
+      c.id = 'chispas';
+      c.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:60';
+      this.marco.appendChild(c);
+    }
+    this.lienzo = c;
+    try { this.g = c.getContext('2d'); } catch (e) { this.g = null; }
+    window.addEventListener('resize', () => this.medir());
+    this.medir();
+    return !!this.g;
+  }
+
+  medir() {
+    if (!this.marco || !this.lienzo) return;
+    const w = this.marco.clientWidth || 1, h = this.marco.clientHeight || 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.w = w; this.h = h; this.dpr = dpr;
+    const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+    if (this.lienzo.width !== cw || this.lienzo.height !== ch) { this.lienzo.width = cw; this.lienzo.height = ch; }
+  }
+
+  /* Coordenadas dentro del marco. */
+  punto(ev) {
+    const r = this.marco.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+  centro(el) {
+    if (!this.listo() && !this.marco) return { x: 0, y: 0 };
+    const m = this.marco.getBoundingClientRect(), r = el.getBoundingClientRect();
+    return { x: r.left - m.left + r.width / 2, y: r.top - m.top + r.height / 2 };
+  }
+
+  nueva() {
+    const p = this.p;
+    let i = this.cursor, libre = -1;
+    for (let k = 0; k < MAX; k++) {
+      const j = (i + k) % MAX;
+      if (!p[j].v) { libre = j; break; }
+    }
+    if (libre < 0) { /* piscina llena: se pisa la más antigua (si era una moneda, llega ya) */
+      libre = i;
+      const fn = p[libre].fn;
+      p[libre].fn = null;
+      if (fn) { try { fn(); } catch (e) { /* nada */ } }
+    }
+    this.cursor = (libre + 1) % MAX;
+    const o = p[libre];
+    o.v = true; o.t = 0; o.fn = null; o.giro = Math.random() * PI2; o.vg = 0; o.g = 0; o.vx = 0; o.vy = 0;
+    this.nuevas = true;
+    return o;
+  }
+
+  arrancar() {
+    if (this.andando) return;
+    this.andando = true;
+    this.medir();
+    this.ult = performance.now();
+    requestAnimationFrame(this._cuadro);
+  }
+
+  /* Estallido pequeño: un anillo y n trocitos (estrellas, bolitas y papelitos). */
+  estallido(x, y, colores, n = 9, fuerza = 1) {
+    if (!this.listo()) return;
+    const cs = colores && colores.length ? colores : COLORES.mio;
+    const a = this.nueva();
+    a.tipo = ANILLO; a.x = x; a.y = y; a.dur = 0.3; a.tam = 34 * fuerza; a.color = cs[0];
+    for (let i = 0; i < n; i++) {
+      const o = this.nueva(), an = Math.random() * PI2, v = (110 + Math.random() * 190) * fuerza;
+      o.tipo = i % 3 === 0 ? ESTRELLA : i % 3 === 1 ? BOLA : PAPEL;
+      o.x = x; o.y = y;
+      o.vx = Math.cos(an) * v; o.vy = Math.sin(an) * v - 110 * fuerza;
+      o.g = 760; o.dur = 0.34 + Math.random() * 0.26;
+      o.tam = (o.tipo === ESTRELLA ? 7 : o.tipo === BOLA ? 3.5 : 8) * (0.8 + Math.random() * 0.5) * Math.sqrt(fuerza);
+      o.vg = (Math.random() - 0.5) * 14;
+      o.color = cs[i % cs.length];
+    }
+    this.arrancar();
+  }
+  estallidoEn(el, colores, n, fuerza) {
+    if (!el || !this.listo()) return;
+    const c = this.centro(el);
+    this.estallido(c.x, c.y, colores, n, fuerza);
+  }
+
+  /* Lluvia de confeti desde arriba. */
+  confeti(n = 40, colores = COLORES.fiesta) {
+    if (!this.listo()) return;
+    this.medir();
+    for (let i = 0; i < n; i++) {
+      const o = this.nueva();
+      o.tipo = i % 5 === 0 ? ESTRELLA : PAPEL;
+      o.x = Math.random() * this.w; o.y = -10 - Math.random() * this.h * 0.25;
+      o.vx = (Math.random() - 0.5) * 120; o.vy = 140 + Math.random() * 260;
+      o.g = 240; o.dur = 1.5 + Math.random() * 0.9;
+      o.tam = o.tipo === ESTRELLA ? 8 : 9 + Math.random() * 4;
+      o.vg = (Math.random() - 0.5) * 10;
+      o.color = colores[i % colores.length];
+    }
+    this.arrancar();
+  }
+
+  /* Moneda que vuela de un punto a otro por una curva; fn se llama al llegar. */
+  moneda(x0, y0, x1, y1, retraso = 0, fn = null) {
+    if (!this.listo()) { if (fn) fn(); return; }
+    const o = this.nueva();
+    o.tipo = MONEDA; o.t = -retraso; o.dur = 0.42 + Math.random() * 0.14;
+    o.x0 = x0; o.y0 = y0; o.x1 = x1; o.y1 = y1;
+    o.cx = (x0 + x1) / 2 + (Math.random() - 0.5) * 90;
+    o.cy = Math.min(y0, y1) - 30 - Math.random() * 50;
+    o.tam = 8; o.fn = fn;
+    this.arrancar();
+  }
+  monedas(desde, hasta, n, alFinal) {
+    if (!desde || !hasta || !this.listo()) { if (alFinal) alFinal(); return; }
+    const a = this.centro(desde), b = this.centro(hasta);
+    for (let i = 0; i < n; i++) {
+      this.moneda(a.x + (Math.random() - 0.5) * 24, a.y + (Math.random() - 0.5) * 12, b.x, b.y, i * 0.05, i === n - 1 ? alFinal : null);
+    }
+  }
+
+  cuadro(ahora) {
+    const g = this.g, k = this.dpr;
+    let dt = (ahora - this.ult) / 1000;
+    this.ult = ahora;
+    if (!(dt > 0)) dt = 0;
+    if (dt > 0.05) dt = 0.05;
+    this.nuevas = false;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, this.lienzo.width, this.lienzo.height);
+    let vivas = 0;
+    for (let i = 0; i < MAX; i++) {
+      const p = this.p[i];
+      if (!p.v) continue;
+      p.t += dt;
+      if (p.t < 0) { vivas++; continue; }
+      const u = p.t / p.dur;
+      if (u >= 1) {
+        p.v = false;
+        const fn = p.fn;
+        p.fn = null;
+        if (fn) { try { fn(); } catch (e) { /* nada */ } }
+        continue;
+      }
+      vivas++;
+      if (p.tipo === MONEDA) {
+        const w = u * u * (3 - 2 * u), a = 1 - w;
+        const x = a * a * p.x0 + 2 * a * w * p.cx + w * w * p.x1;
+        const y = a * a * p.y0 + 2 * a * w * p.cy + w * w * p.y1;
+        const r = p.tam * (1 + 0.45 * Math.sin(u * Math.PI));
+        g.setTransform(k, 0, 0, k, k * x, k * y);
+        g.globalAlpha = 1;
+        g.beginPath(); g.arc(0, 0, r, 0, PI2);
+        g.fillStyle = '#FFD34D'; g.fill();
+        g.lineWidth = 2.5; g.strokeStyle = TINTA; g.stroke();
+        g.beginPath(); g.arc(-r * 0.25, -r * 0.3, r * 0.28, 0, PI2);
+        g.fillStyle = '#FFF8E7'; g.fill();
+        continue;
+      }
+      p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.giro += p.vg * dt;
+      g.globalAlpha = u < 0.7 ? 1 : (1 - u) / 0.3;
+      if (p.tipo === ANILLO) {
+        const w = 1 - (1 - u) * (1 - u);
+        g.setTransform(k, 0, 0, k, k * p.x, k * p.y);
+        g.beginPath(); g.arc(0, 0, p.tam * (0.25 + 0.75 * w), 0, PI2);
+        g.lineWidth = 1 + 5 * (1 - u); g.strokeStyle = p.color; g.stroke();
+        continue;
+      }
+      const c = Math.cos(p.giro), s = Math.sin(p.giro);
+      g.setTransform(k * c, k * s, -k * s, k * c, k * p.x, k * p.y);
+      g.fillStyle = p.color;
+      if (p.tipo === BOLA) {
+        g.beginPath(); g.arc(0, 0, p.tam, 0, PI2); g.fill();
+      } else if (p.tipo === ESTRELLA) {
+        g.beginPath();
+        g.moveTo(PUNTAS[0] * p.tam, PUNTAS[1] * p.tam);
+        for (let j = 2; j < 20; j += 2) g.lineTo(PUNTAS[j] * p.tam, PUNTAS[j + 1] * p.tam);
+        g.closePath(); g.fill();
+        g.lineWidth = 1.5; g.strokeStyle = TINTA; g.stroke();
+      } else {
+        const w = p.tam * Math.cos(p.t * 9 + p.giro);
+        g.fillRect(-w / 2, -p.tam * 0.3, w, p.tam * 0.6);
+      }
+    }
+    g.globalAlpha = 1;
+    if (vivas || this.nuevas) requestAnimationFrame(this._cuadro);
+    else this.andando = false;
+  }
+
+  /* Reinicia una animación CSS de clase y la retira sola. */
+  animar(el, clase, ms = 400) {
+    if (!el) return;
+    el.classList.remove(clase);
+    void el.offsetWidth;
+    el.classList.add(clase);
+    const k = '_t_' + clase;
+    clearTimeout(el[k]);
+    el[k] = setTimeout(() => el.classList.remove(clase), ms);
+  }
+
+  vibrar(patron) {
+    try { if (navigator.vibrate) navigator.vibrate(patron); } catch (e) { /* nada */ }
+  }
+
+  /* Cortinilla redonda: un círculo de color que cubre y se encoge hacia el último toque. Es solo
+     decoración (no recibe toques): la pantalla nueva ya está debajo y responde desde el primer instante. */
+  cortina(color) {
+    if (!this.listo() && !this.marco) return;
+    const c = this.cortinaEl;
+    if (!c || !c.animate || performance.now() - this.toque.t > 600) return;
+    this.medir();
+    const x = this.toque.x, y = this.toque.y;
+    const s = Math.hypot(Math.max(x, this.w - x), Math.max(y, this.h - y)) / 100 + 0.3;
+    c.style.left = x + 'px'; c.style.top = y + 'px';
+    c.style.background = color || '#14BFC0';
+    try {
+      c.animate([{ transform: 'scale(' + s.toFixed(2) + ')' }, { transform: 'scale(0)' }], { duration: 330, easing: 'cubic-bezier(.45,0,.75,.35)' });
+    } catch (e) { /* sin cortinilla */ }
+  }
+
+  soltar() {
+    const el = this.apretado;
+    if (!el) return;
+    this.apretado = null;
+    el.classList.remove('pulsado');
+    this.animar(el, 'suelta', 360);
+  }
+
+  /* Engancha el tacto de todos los botones (.boton, .nivel, #b-sonido) por delegación. */
+  instalar() {
+    if (this.instalado) return;
+    this.listo();
+    if (!this.marco) return;
+    this.instalado = true;
+    this.marco.addEventListener('pointerdown', ev => {
+      const p = this.punto(ev);
+      this.toque.x = p.x; this.toque.y = p.y; this.toque.t = performance.now();
+      const el = ev.target && ev.target.closest ? ev.target.closest('.boton,.nivel,#b-sonido') : null;
+      if (!el) return;
+      this.soltar();
+      this.apretado = el;
+      el.classList.remove('suelta');
+      el.classList.add('pulsado');
+      const apagado = el.matches('.sinoro,.tope,.cerrado');
+      this.estallido(p.x, p.y, coloresDe(el), apagado ? 4 : 9, apagado ? 0.6 : 1);
+      this.vibrar(apagado ? 6 : 10);
+    }, true);
+    const soltar = () => this.soltar();
+    window.addEventListener('pointerup', soltar);
+    window.addEventListener('pointercancel', soltar);
+    window.addEventListener('blur', soltar);
+  }
+}
+
+export const tacto = new Tacto();

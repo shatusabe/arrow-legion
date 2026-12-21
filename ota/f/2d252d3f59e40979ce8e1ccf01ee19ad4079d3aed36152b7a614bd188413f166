@@ -1,0 +1,36 @@
+/* Constantes compartidas por la simulación y el dibujo. Unidades: metros y segundos. */
+export const PASO = 1 / 60;               // paso fijo de simulación
+export const CARRILES = [-2.4, 0, 2.4];   // centro de cada carril en x
+export const ANCHO_CARRIL = 2.4;
+export const MEDIA_CALZADA = 3.6;
+export const LIMITE_X = 3.0;              // hasta dónde puede ir el centro del escuadrón
+export const VEL_AVANCE = 6;              // avance del escuadrón (el mundo rueda hacia +z)
+export const VEL_MONSTRUO = 1.2;          // velocidad propia de hordas, élites y barriles
+export const ALCANCE = 28;                // recorrido de una flecha
+export const VEL_FLECHA = 40;
+export const LARGO_TRAMO = 27;
+export const INICIO_TRAMOS = 30;          // distancia antes del primer tramo
+export const COLA_NIVEL = 14;             // distancia tras el último tramo, antes del jefe
+export const Z_NACE = -62;                // las piezas nacen aquí, dentro de la niebla
+export const Z_FUERA = 7;                 // y se retiran al pasar de aquí
+/* Monstruos de horda vivos a la vez. Caben porque la vista solo dibuja con detalle completo las filas
+   cercanas (unos 55-70) y el resto con una geometría simplificada de ~200 triángulos (ver lod.js). */
+export const MAX_HORDA = 300;
+export const MAX_MONSTRUOS = 310;         // tope duro de instancias: MAX_HORDA + margen
+export const MAX_VISTOS = 80;             // arqueros dibujados como mucho
+export const MAX_FLECHAS = 220;
+export const TASA_MAX = 30;               // disparos por segundo como mucho (el daño se agrupa)
+export const RADIO_BARRIL = 3.4;
+
+/* Formación de una horda: bloque apretado que llena su carril. */
+export const COLUMNAS_HORDA = 6;          // columnas de la formación de referencia (fija el fondo del bloque)
+export const SEP_COLUMNA = 0.3;           // separación lateral en la simulación (la vista la ensancha)
+export const PASO_FILA = 0.42;            // separación entre filas
+export function fondoHorda(n) { return Math.ceil(n / COLUMNAS_HORDA) * PASO_FILA; }
+
+export const PALETA = {
+  crema: '#FFF8E7', tinta: '#3B2314', laton: '#EFD772', latonOscuro: '#C6A636',
+  turquesa: '#14BFC0', rojo: '#F03A2E', ambar: '#FFB000',
+};
+
+export function limitar(v, a, b) { return v < a ? a : v > b ? b : v; }

@@ -1,0 +1,42 @@
+/* Entrada: arrastre con el dedo o el ratón (pointer events) y flechas del teclado. Da una x objetivo. */
+import { LIMITE_X, limitar } from './config.js';
+
+export class Entrada {
+  constructor(marco) {
+    this.x = 0;
+    this.alToque = null;
+    this.izq = false; this.der = false;
+    let puntero = null, x0 = 0, base = 0;
+    marco.addEventListener('pointerdown', ev => {
+      puntero = ev.pointerId; x0 = ev.clientX; base = this.x;
+      if (this.alToque) this.alToque();
+      ev.preventDefault();
+    });
+    window.addEventListener('pointermove', ev => {
+      if (ev.pointerId !== puntero) return;
+      const ancho = marco.clientWidth || 1;
+      this.x = limitar(base + (ev.clientX - x0) / ancho * 9.5, -LIMITE_X, LIMITE_X);
+    });
+    const soltar = ev => { if (ev.pointerId === puntero) puntero = null; };
+    window.addEventListener('pointerup', soltar);
+    window.addEventListener('pointercancel', soltar);
+    window.addEventListener('keydown', ev => {
+      if (ev.key === 'ArrowLeft' || ev.key === 'a' || ev.key === 'A') { this.izq = true; ev.preventDefault(); }
+      else if (ev.key === 'ArrowRight' || ev.key === 'd' || ev.key === 'D') { this.der = true; ev.preventDefault(); }
+      else if ((ev.key === 'Enter' || ev.key === ' ') && !ev.repeat) { if (this.alToque) this.alToque(); ev.preventDefault(); }
+    });
+    window.addEventListener('keyup', ev => {
+      if (ev.key === 'ArrowLeft' || ev.key === 'a' || ev.key === 'A') this.izq = false;
+      else if (ev.key === 'ArrowRight' || ev.key === 'd' || ev.key === 'D') this.der = false;
+    });
+    window.addEventListener('blur', () => { this.izq = this.der = false; puntero = null; });
+    marco.addEventListener('contextmenu', ev => ev.preventDefault());
+  }
+
+  fijar(x) { this.x = x; }
+
+  actualizar(dt) {
+    const dir = (this.der ? 1 : 0) - (this.izq ? 1 : 0);
+    if (dir) this.x = limitar(this.x + dir * 9 * dt, -LIMITE_X, LIMITE_X);
+  }
+}

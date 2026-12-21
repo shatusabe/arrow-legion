@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Arrow Legion: Archer Defense</title>
+<link rel="preload" as="image" href="./assets/ui/logo.png">
+<style>
+/* Interfaz en JOYERO (redondeado): marcos de oro pulido sobre azul noche, botones como gemas en cabujón
+   (zafiro = principal, rubí = salir/peligro, esmeralda = comprar), contadores en cápsulas de cristal y
+   destellos en estrella que recorren los marcos. Las pantallas de premio usan el tema GRAN PREMIO
+   (clase .granpremio, al final). La PORTADA (menú principal) no tiene panel: va encima de la escena 3D
+   viva. Todo lo que se mueve es transform u opacity.
+   TEXTOS: los elementos con data-txt="clave" los rellena src/textos.js en el idioma del jugador
+   (data-txt-aria para aria-label/title; data-enc = rótulo de una línea que se encoge si no cabe).
+   LETRA: la pila cae a fuentes del sistema. Todo texto con contorno lleva paint-order:stroke fill
+   (el relleno tapa los cruces interiores del trazo en las fuentes variables). En turco y polaco se
+   salta «Arial Rounded» (no trae ş ğ ı İ ł ą ę ż) para no mezclar dos fuentes en una palabra. */
+:root{--tinta:#0B1240;--crema:#FFF8E7;--noche:#070B2A;--oro:linear-gradient(135deg,#FFF6C2 0%,#F0B429 22%,#FFF9D8 40%,#B8790A 60%,#FFE27A 80%,#C98A12 100%);--rebote:cubic-bezier(.3,1.7,.5,1);--goma:cubic-bezier(.34,1.56,.64,1);--letra:"Arial Rounded MT Bold","Varela Round","Fredoka","Baloo 2","Nunito","Trebuchet MS","Arial Black",sans-serif}
+html[lang="tr"],html[lang="pl"]{--letra:"Nunito","Baloo 2","Fredoka","Trebuchet MS","Arial Black","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+html,body{margin:0;height:100%;background:#05071C;overflow:hidden;overscroll-behavior:none}
+body{display:flex;justify-content:center;font-family:var(--letra);font-weight:900;color:#FFF8E7;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#marco{position:relative;height:100vh;height:100dvh;width:min(100vw,calc(100vh * 9 / 16));width:min(100vw,calc(100dvh * 9 / 16));overflow:hidden;touch-action:none;background:#0A103A}
+@media (max-aspect-ratio:9/16){#marco{width:100vw}}
+#lienzo{position:absolute;inset:0;width:100%;height:100%;display:block}
+#hud{position:absolute;inset:0;pointer-events:none}
+svg{paint-order:normal}
+.ico{display:block;flex:none;width:1.2em;height:1.2em;overflow:visible}
+.borde{-webkit-text-stroke:5px var(--tinta);paint-order:stroke fill}
+
+/* ---- Capas de tacto: cortinilla redonda y partículas (ninguna recibe toques) ---- */
+#cortina{position:absolute;left:0;top:0;width:200px;height:200px;margin:-100px 0 0 -100px;border-radius:50%;transform:scale(0);pointer-events:none;z-index:55;will-change:transform}
+#chispas{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:60}
+/* Mientras se ve un anuncio con recompensa, esta capa se traga todos los toques. */
+#bloqueo{display:none;position:absolute;inset:0;z-index:70}
+#marco.en-anuncio #bloqueo{display:block}
+
+/* ---- Animaciones comunes (solo transform y opacity) ---- */
+@keyframes bote{0%{transform:scale(1.7) rotate(-6deg)}55%{transform:scale(.9) rotate(2deg)}100%{transform:scale(1) rotate(0)}}
+@keyframes late{0%{transform:scale(1) rotate(-1deg)}100%{transform:scale(1.07) rotate(1deg)}}
+@keyframes respira{0%{transform:scale(1) rotate(-1.2deg)}100%{transform:scale(1.07) rotate(1.2deg)}}
+@keyframes mece{0%{transform:rotate(-4deg)}100%{transform:rotate(1deg)}}
+@keyframes fogonazo{0%{opacity:.85}100%{opacity:0}}
+@keyframes cae{0%{opacity:0;transform:translateY(-30px) scale(.72) rotate(-2deg)}55%{opacity:1}}
+@keyframes caeLadeada{0%{opacity:0;transform:translateY(-70%) rotate(-15deg)}30%{opacity:1}70%{transform:translateY(0) rotate(1deg)}}
+@keyframes suelta{0%{transform:translateY(5px) scale(1.08,.84)}35%{transform:translateY(-5px) scale(.93,1.12)}60%{transform:translateY(1px) scale(1.04,.96)}80%{transform:scale(.99,1.02)}100%{transform:none}}
+@keyframes no{0%,100%{transform:translateX(0)}15%{transform:translateX(-9px) rotate(-3deg)}30%{transform:translateX(9px) rotate(3deg)}45%{transform:translateX(-7px) rotate(-2deg)}60%{transform:translateX(6px) rotate(2deg)}80%{transform:translateX(-3px)}}
+@keyframes sacude{0%,100%{transform:rotate(0)}20%{transform:rotate(-24deg)}40%{transform:rotate(20deg)}60%{transform:rotate(-14deg)}80%{transform:rotate(8deg)}}
+@keyframes salta{0%{transform:none}30%{transform:translateY(-14px) scale(1.03,1.08) rotate(-1.5deg)}62%{transform:translateY(0) scale(1.05,.93)}100%{transform:none}}
+@keyframes golpe{0%{transform:none}40%{transform:translateY(5px) scale(1.02,.98)}100%{transform:none}}
+@keyframes brillo{0%{transform:translateX(-120%)}60%,100%{transform:translateX(480%)}}
+@keyframes botecito{0%{transform:translateY(0) scale(1.04,.96)}100%{transform:translateY(-9px) scale(.98,1.04)}}
+@keyframes estampa{0%{opacity:0;transform:translateY(-70px) scale(2.4) rotate(-40deg)}60%{opacity:1;transform:translateY(0) scale(.82,.7) rotate(4deg)}100%{opacity:1;transform:none}}
+@keyframes sube{100%{transform:translateY(-105%)}}
+@keyframes fuera{to{opacity:0}}
+/* Destello en estrella que recorre un marco: la tira ocupa todo el ancho y lleva la estrella en un extremo. */
+@keyframes recorre{0%{opacity:0;transform:translateX(0)}6%{opacity:1}30%{opacity:1}36%,100%{opacity:0;transform:translateX(94%)}}
+@keyframes recorreB{0%{opacity:0;transform:translateX(0)}6%{opacity:1}30%{opacity:1}36%,100%{opacity:0;transform:translateX(-94%)}}
+.bote{animation:bote .34s var(--rebote)}
+
+/* ---- Títulos de diamante pulido: el relleno en degradado va en una copia encima (data-t) ---- */
+.joya-t{position:relative;display:inline-block}
+.joya-t::after{content:attr(data-t);position:absolute;left:0;top:0;right:0;-webkit-text-stroke:0 transparent;text-shadow:none;background:linear-gradient(180deg,#FFFFFF 0%,#CFF3FF 45%,#6FB8FF 52%,#E8F8FF 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+
+/* ---- Cápsulas de cristal (contadores): cristal azul noche con aro de oro y brillo arriba ---- */
+.pastilla{position:relative;display:flex;align-items:center;gap:7px;padding:4px 14px 5px 8px;border-radius:999px;border:3px solid transparent;background:linear-gradient(180deg,rgba(255,255,255,.42),rgba(255,255,255,.05) 46%,rgba(255,255,255,.16)) padding-box,linear-gradient(180deg,#2A3AA8,#0C1448) padding-box,var(--oro) border-box;font-size:26px;line-height:1;box-shadow:0 4px 0 var(--noche),0 8px 12px rgba(0,0,20,.35)}
+.pastilla .ico{position:relative;z-index:1;width:28px;height:28px}
+.pastilla b{position:relative;z-index:1;display:inline-block;-webkit-text-stroke:4px var(--tinta);paint-order:stroke fill;text-shadow:0 3px 0 var(--tinta)}
+.pastilla.mia b{color:#BFF6FF}
+.pastilla.premio b{color:#FFE27A}
+.pastilla::before{content:"";position:absolute;inset:0;border-radius:inherit;opacity:0;pointer-events:none}
+.pastilla.sube::before{background:#FFFFFF;animation:fogonazo .42s ease-out}
+.pastilla.baja::before{background:#FF2A5A;animation:fogonazo .42s ease-out}
+.pastilla.baja b{color:#FFB0BC}
+
+/* ---- Tubos (barras): cristal oscuro con aro de oro; el relleno se desplaza y un brillo lo recorre ---- */
+.tubo{position:relative;height:22px;border-radius:999px;border:3px solid transparent;background:linear-gradient(180deg,#060A2C,#101A5C) padding-box,var(--oro) border-box;overflow:hidden;box-shadow:0 4px 0 var(--noche)}
+.tubo::after{content:"";position:absolute;left:6px;right:6px;top:2px;height:4px;border-radius:99px;background:rgba(255,255,255,.45);pointer-events:none;z-index:2}
+.relleno{position:absolute;inset:0;border-radius:0 999px 999px 0;background:linear-gradient(180deg,#9FF0FF,#2E86FF 55%,#1746F0);transform:translateX(-100%);will-change:transform}
+.relleno::after{content:"";position:absolute;top:0;bottom:0;left:0;width:28%;background:linear-gradient(100deg,rgba(255,255,255,0),rgba(255,255,255,.7) 45%,rgba(255,255,255,0));animation:brillo 2.2s linear infinite}
+.muesca{position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;border-radius:2px;background:rgba(255,255,255,.2);z-index:1}
+
+/* ---- HUD de partida ---- */
+#barra{position:absolute;left:0;right:0;top:calc(10px + env(safe-area-inset-top));display:flex;justify-content:space-between;padding:0 12px}
+#progreso{position:absolute;left:12px;right:12px;top:calc(66px + env(safe-area-inset-top));height:30px}
+#progreso .tubo{margin-right:14px}
+#h-nivel{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;color:#FFF8E7;letter-spacing:.4px;z-index:3;white-space:nowrap;-webkit-text-stroke:3px var(--tinta);paint-order:stroke fill}
+.jefe-chapa{position:absolute;right:-4px;top:50%;width:36px;height:36px;margin-top:-18px;box-sizing:border-box;border-radius:50%;border:3px solid transparent;background:radial-gradient(90% 70% at 40% 20%,rgba(255,255,255,.65),rgba(255,255,255,0) 55%) padding-box,linear-gradient(180deg,#FF8AA0,#E8123C 55%,#9A0828) padding-box,var(--oro) border-box;box-shadow:0 3px 0 var(--noche);display:flex;align-items:center;justify-content:center}
+.jefe-chapa .ico{width:20px;height:20px}
+#progreso.jefe .jefe-chapa{animation:late .35s ease-in-out infinite alternate}
+.fila-arco{position:absolute;left:0;right:0;top:calc(102px + env(safe-area-inset-top));display:flex;justify-content:center}
+#h-arco{--c:#8A5A2E;display:flex;align-items:center;gap:5px;padding:2px 12px 3px 7px;border-radius:999px;border:3px solid transparent;font-size:14px;white-space:nowrap;-webkit-text-stroke:3px var(--tinta);paint-order:stroke fill;background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,0) 52%,rgba(0,0,40,.25)) padding-box,linear-gradient(var(--c),var(--c)) padding-box,var(--oro) border-box;box-shadow:0 3px 0 var(--noche)}
+#h-arco .ico{width:18px;height:18px}
+#jefe{display:none;position:absolute;left:12px;right:12px;top:calc(136px + env(safe-area-inset-top));text-align:center;font-size:18px;color:#FFD0D8;-webkit-text-stroke:4px var(--tinta);paint-order:stroke fill;text-shadow:0 3px 0 var(--tinta)}
+.j-rot{display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:2px}
+.j-rot .ico{width:22px;height:22px}
+#jefe .tubo{height:18px}
+#j-relleno{background:linear-gradient(180deg,#FF8AA0,#E8123C 55%,#9A0828);transform:none}
+#marco.con-ui #barra,#marco.con-ui #progreso,#marco.con-ui .fila-arco,#marco.con-ui #jefe,#marco.con-ui #etiquetas{visibility:hidden}
+
+/* ---- Carteles flotantes ---- */
+#etiquetas,#flotantes{position:absolute;inset:0;overflow:hidden}
+.etq{position:absolute;left:0;top:0;font-size:24px;line-height:1;white-space:nowrap;-webkit-text-stroke:5px var(--tinta);paint-order:stroke fill;text-shadow:0 4px 0 var(--tinta);will-change:transform}
+.etq.ambar{color:#FFE27A;font-size:30px}.etq.roja{color:#FF9AAE}.etq.jefe{color:#FF6A88;font-size:40px;-webkit-text-stroke:7px var(--tinta);text-shadow:0 5px 0 var(--tinta)}
+.etq.mia{color:#BFF6FF;font-size:32px;-webkit-text-stroke:6px var(--tinta)}
+.flota{position:absolute;font-size:28px;line-height:1;white-space:nowrap;transform:translate(-50%,-50%);-webkit-text-stroke:5px var(--tinta);paint-order:stroke fill;text-shadow:0 4px 0 var(--tinta);animation:flota .85s ease-out forwards}
+.flota.mia{color:#BFF6FF;font-size:38px}.flota.roja{color:#FF6A88}.flota.ambar{color:#FFE27A;font-size:30px}
+.flota.dano{color:#FFE9A8;font-size:20px;-webkit-text-stroke:4px var(--tinta);text-shadow:0 3px 0 var(--tinta);animation-duration:.55s}
+.flota.dano.gordo{color:#FFF8E7;font-size:36px;-webkit-text-stroke:6px var(--tinta);animation-duration:.7s}
+@keyframes flota{0%{transform:translate(-50%,-50%) scale(.3) rotate(-10deg);opacity:1}18%{transform:translate(-50%,-85%) scale(1.45) rotate(5deg)}32%{transform:translate(-50%,-100%) scale(.95) rotate(-2deg)}45%{transform:translate(-50%,-115%) scale(1.08) rotate(0)}80%{opacity:1}100%{transform:translate(-50%,-230%) scale(1);opacity:0}}
+
+/* ---- Anuncio: gema en cabujón teñida (--c) con aro de oro y cinta encima ---- */
+#anuncio{position:absolute;left:0;right:0;top:30%;display:flex;justify-content:center;padding:0 18px;opacity:0}
+.placa{--c:#1E5BFF;position:relative;max-width:100%;box-sizing:border-box;padding:16px 32px 18px;border-radius:34px;border:5px solid transparent;background:radial-gradient(120% 80% at 50% 0%,rgba(255,255,255,.5),rgba(255,255,255,0) 60%) padding-box,linear-gradient(180deg,rgba(255,255,255,.12),rgba(0,0,40,.35)) padding-box,linear-gradient(var(--c),var(--c)) padding-box,var(--oro) border-box;box-shadow:0 8px 0 var(--noche),0 14px 22px rgba(0,0,20,.45);font-size:36px;line-height:1.05;text-align:center;color:#FFF8E7;-webkit-text-stroke:7px var(--tinta);paint-order:stroke fill;text-shadow:0 5px 0 var(--tinta);overflow-wrap:break-word}
+.placa>span{position:relative}
+.placa small{position:absolute;left:50%;top:-22px;transform:translateX(-50%) rotate(-3deg);white-space:nowrap;padding:2px 16px 3px;border-radius:999px;border:3px solid transparent;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,0) 50%) padding-box,linear-gradient(180deg,#FFE27A,#F0B429 55%,#C98A12) padding-box,var(--oro) border-box;box-shadow:0 4px 0 var(--noche);font-size:17px;color:#3A2400;-webkit-text-stroke:0 transparent;text-shadow:none}
+.placa small:empty{display:none}
+.tor{position:absolute;top:50%;width:9px;height:9px;margin-top:-5px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FFFFFF,#DFF6FF 45%,#8FC8FF)}
+.tor.a{left:9px}.tor.b{right:9px}
+#anuncio.sale{animation:anuncio 1.6s ease-out forwards}
+@keyframes anuncio{0%{opacity:0;transform:translateY(-60px) scale(.3) rotate(-10deg)}12%{opacity:1;transform:translateY(6px) scale(1.25,.9) rotate(4deg)}20%{transform:translateY(-4px) scale(.94,1.06) rotate(-2deg)}28%{transform:scale(1.05,.97) rotate(1deg)}36%{transform:scale(1) rotate(0)}78%{opacity:1;transform:scale(1)}100%{opacity:0;transform:translateY(-20px) scale(1.08)}}
+/* Momento de premio: la placa con el tema Gran Premio, ~1,2 s */
+#anuncio.premio{animation:premio 1.2s ease-out forwards}
+@keyframes premio{0%{opacity:0;transform:scale(.3) rotate(-8deg)}14%{opacity:1;transform:scale(1.18,.92) rotate(3deg)}24%{transform:scale(.96,1.04) rotate(-1deg)}34%{transform:scale(1) rotate(0)}82%{opacity:1;transform:scale(1)}100%{opacity:0;transform:translateY(-16px) scale(1.06)}}
+#destello{position:absolute;inset:0;opacity:0}
+#destello.sale{animation:destello .45s ease-out forwards}
+@keyframes destello{0%{opacity:.5}100%{opacity:0}}
+
+/* ---- Tutorial ---- */
+#tutorial{display:none;position:absolute;left:0;right:0;bottom:15%;flex-direction:column;align-items:center}
+.t-pista{position:relative;width:250px;height:96px}
+.t-pista::before{content:"";position:absolute;left:18px;right:18px;top:30px;height:22px;border-radius:999px;border:3px solid transparent;background:linear-gradient(180deg,rgba(255,255,255,.35),rgba(255,255,255,.05)) padding-box,linear-gradient(180deg,rgba(42,58,168,.75),rgba(12,20,72,.75)) padding-box,var(--oro) border-box;box-shadow:0 4px 0 rgba(7,11,42,.5)}
+.t-fl{position:absolute;top:26px;width:0;height:0;border:16px solid transparent;filter:drop-shadow(0 4px 0 #0B1240)}
+.t-fl.izq{left:-18px;border-right-color:#FFE27A}
+.t-fl.der{right:-18px;border-left-color:#FFE27A}
+.t-mano{position:absolute;left:50%;top:8px;width:68px;height:85px;margin-left:-34px;animation:mano 1s ease-in-out infinite alternate;filter:drop-shadow(0 5px 0 rgba(7,11,42,.5))}
+.t-mano svg{width:100%;height:100%;display:block}
+@keyframes mano{0%{transform:translateX(-78px) rotate(-10deg)}100%{transform:translateX(78px) rotate(10deg)}}
+.t-rotulo{margin-top:8px;animation:late .6s ease-in-out infinite alternate}
+
+/* ---- Cintas de título: píldoras de oro pulido (o de zafiro, .mia) ---- */
+.cinta{position:relative;display:inline-block;margin:0 26px;padding:5px 22px 7px;border-radius:999px;border:3px solid transparent;background:linear-gradient(180deg,rgba(255,255,255,.6),rgba(255,255,255,0) 50%) padding-box,linear-gradient(180deg,#FFE27A,#F0B429 55%,#C98A12) padding-box,var(--oro) border-box;box-shadow:0 5px 0 var(--noche),0 10px 14px rgba(0,0,20,.4);font-size:24px;line-height:1.1;white-space:nowrap;color:#3A2400}
+.cinta.mia{background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,0) 50%) padding-box,linear-gradient(180deg,#8CCBFF,#2468FF 55%,#0B2FA8) padding-box,var(--oro) border-box;color:#FFF8E7;-webkit-text-stroke:5px var(--tinta);paint-order:stroke fill;text-shadow:0 3px 0 var(--tinta)}
+.chapa{position:relative;padding:3px 16px 4px;border-radius:999px;border:2px solid transparent;background:linear-gradient(180deg,rgba(255,255,255,.35),rgba(255,255,255,.04) 50%) padding-box,linear-gradient(180deg,#2A3AA8,#0C1448) padding-box,var(--oro) border-box;box-shadow:0 3px 0 var(--noche);font-size:16px;color:#BFF6FF;-webkit-text-stroke:4px var(--tinta);paint-order:stroke fill}
+
+/* ---- Paneles: azul noche con marco de oro redondeado y dos destellos que lo recorren ---- */
+.panel{position:relative;border:4px solid transparent;border-radius:30px;background:radial-gradient(120% 60% at 50% 0%,rgba(120,150,255,.28),rgba(120,150,255,0) 70%) padding-box,linear-gradient(180deg,#1E2C8C,#0A103A) padding-box,var(--oro) border-box;box-shadow:inset 0 0 0 2px rgba(255,230,140,.3),0 0 0 2px var(--noche),0 10px 0 var(--noche),0 18px 30px rgba(0,0,0,.5);color:#FFF8E7}
+.panel::before,.panel::after,.mejora::after{content:"✦";position:absolute;left:10px;right:10px;height:0;font-size:22px;line-height:0;color:#EAF8FF;text-shadow:0 0 8px #8FD0FF;pointer-events:none;opacity:0}
+.panel::before{top:-2px;text-align:left;animation:recorre 6s ease-in-out infinite}
+.panel::after{bottom:-2px;text-align:right;animation:recorreB 6s ease-in-out 3s infinite}
+
+/* ---- Pantallas (menú, campamento, mapa, final): los elementos caen y botan, escalonados ---- */
+.fila{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.pantalla{display:none;position:absolute;inset:0;isolation:isolate;box-sizing:border-box;flex-direction:column;align-items:center;gap:14px;padding:calc(18px + env(safe-area-inset-top)) 16px calc(22px + env(safe-area-inset-bottom));background-color:#0A103A;background-image:radial-gradient(circle at 18px 18px,rgba(190,220,255,.22) 1.5px,transparent 2.5px),radial-gradient(circle at 50px 46px,rgba(255,230,150,.18) 1px,transparent 2px),radial-gradient(circle at 50% 28%,#2E48C8 0%,#131C6A 45%,#070B2A 100%);background-size:64px 64px,64px 64px,100% 100%;text-align:center;overflow-x:hidden;overflow-y:auto;touch-action:pan-y}
+.pantalla.vista{display:flex}
+.pantalla h3{margin:0}
+
+/* ---- Botones: gemas en cabujón (abombadas, con reflejo suave) engastadas en oro.
+        Zafiro por defecto; se aplastan al pulsar y rebotan al soltar ---- */
+.boton{--g1:#8CCBFF;--g2:#2468FF;--g3:#0B2FA8;--h:7px;position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:center;gap:8px;margin:0;font:inherit;color:#FFF8E7;border:4px solid transparent;border-radius:999px;background:radial-gradient(110% 85% at 50% -10%,rgba(255,255,255,.6),rgba(255,255,255,0) 58%) padding-box,radial-gradient(80% 55% at 50% 118%,rgba(255,255,255,.3),rgba(255,255,255,0) 70%) padding-box,linear-gradient(180deg,var(--g1),var(--g2) 52%,var(--g3)) padding-box,var(--oro) border-box;box-shadow:0 var(--h) 0 var(--noche),0 calc(var(--h) + 6px) 12px rgba(0,0,20,.45);padding:11px 20px 13px;font-size:19px;line-height:1.1;cursor:pointer;-webkit-text-stroke:4px var(--tinta);paint-order:stroke fill;text-shadow:0 3px 0 var(--tinta);touch-action:manipulation;white-space:nowrap;-webkit-appearance:none;appearance:none;transition:transform .08s}
+.boton::before{content:"";position:absolute;left:14%;right:14%;top:3px;height:34%;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.7),rgba(255,255,255,.05));pointer-events:none;z-index:-1}
+.boton:focus-visible,.nivel:focus-visible{outline:4px solid #FFF8E7;outline-offset:3px}
+.boton.premio{--g1:#FFE9A0;--g2:#FFB000;--g3:#C97400}                    /* topacio */
+.boton.compra{--g1:#8CF5B8;--g2:#12B866;--g3:#06733E}                    /* esmeralda: comprar */
+.boton.gris{--g1:#F08AA8;--g2:#B8204E;--g3:#6A0C2C}                      /* granate: volver / salir */
+.boton.rojo,#z-menu{--g1:#FF9AB0;--g2:#E8123C;--g3:#8E0828}              /* rubí: peligro */
+.boton.amatista{--g1:#E6CCFF;--g2:#9A5BFF;--g3:#4A22B8}                  /* amatista: mapa (portada) e idioma */
+.boton.acero,#z-calidad.gris{--g1:#C8D0E8;--g2:#7C88B0;--g3:#4A5480}     /* acero: privacidad, calidad ligera */
+.boton.grande{font-size:27px;padding:15px 34px 18px;--h:9px}
+.boton.enorme{font-size:50px;padding:20px 58px 26px;border-width:5px;--h:11px;text-shadow:0 5px 0 var(--tinta)}
+.boton.sinoro,.boton.tope{--g1:#B8C0D8;--g2:#7C86A8;--g3:#4E5678;color:#DDE2F0}
+.boton.sinoro .ico{opacity:.75}
+.boton.aviso::after{content:"";position:absolute;top:-10px;right:-4px;width:20px;height:20px;box-sizing:border-box;border-radius:50%;border:3px solid #FFE27A;background:radial-gradient(circle at 35% 30%,#FFD0D8,#E8123C 60%,#8E0828);animation:late .5s ease-in-out infinite alternate}
+.boton.respira{animation:respira 1s ease-in-out infinite alternate}
+/* Botones de anuncio con recompensa: esmeralda encendida, con el icono de vídeo ▶ */
+.boton.video{--g1:#C8FFD8;--g2:#12C46A;--g3:#06733E;box-shadow:0 var(--h) 0 var(--noche),0 calc(var(--h) + 6px) 12px rgba(0,0,20,.45),0 0 18px 3px rgba(120,255,170,.55)}
+/* Botones pequeños (idioma, privacidad) y su fila */
+.minis{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;width:100%}
+.boton.mini{--h:4px;gap:6px;padding:6px 14px 8px;border-width:3px;font-size:14px;-webkit-text-stroke-width:3px}
+.boton.mini .ico{width:18px;height:18px}
+#z-privacidad,#t-privacidad{display:none}
+#z-privacidad.vista,#t-privacidad.vista{display:inline-flex}
+/* Textos largos (alemán, polaco...): los botones de paneles y filas parten en dos líneas en vez de salirse. */
+#pausa .boton,#seguir .boton,#idiomas .boton,.pantalla .fila .boton,.minis .boton,#fin>.boton{white-space:normal;text-align:center;max-width:100%;overflow-wrap:break-word}
+
+/* Entrada escalonada (va después de .respira para ganarle mientras dura). */
+.pantalla.entra>*{animation:cae .44s var(--rebote) backwards}
+.pantalla.entra>*:nth-child(2){animation-delay:.04s}
+.pantalla.entra>*:nth-child(3){animation-delay:.08s}
+.pantalla.entra>*:nth-child(4){animation-delay:.12s}
+.pantalla.entra>*:nth-child(5){animation-delay:.16s}
+.pantalla.entra>*:nth-child(6){animation-delay:.2s}
+.pantalla.entra>*:nth-child(n+7){animation-delay:.24s}
+.pantalla.entra .mejora,.pantalla.entra .nivel{animation:cae .42s var(--rebote) backwards}
+.pantalla.entra .mejora:nth-child(1){animation-delay:.1s}
+.pantalla.entra .mejora:nth-child(2),.pantalla.entra .nivel:nth-child(2){animation-delay:.15s}
+.pantalla.entra .mejora:nth-child(3),.pantalla.entra .nivel:nth-child(3){animation-delay:.2s}
+.pantalla.entra .mejora:nth-child(4),.pantalla.entra .nivel:nth-child(4){animation-delay:.25s}
+.pantalla.entra .mejora:nth-child(5),.pantalla.entra .nivel:nth-child(5){animation-delay:.3s}
+.pantalla.entra .nivel:nth-child(6){animation-delay:.35s}
+
+/* Tacto: estas reglas mandan sobre cualquier otra animación del botón. */
+.pulsado{animation:none!important;transform:translateY(calc(var(--h,6px) - 2px)) scale(1.06,.88)!important}
+.boton.pulsado,#b-sonido.pulsado{box-shadow:0 2px 0 var(--noche),0 4px 6px rgba(0,0,20,.4)}
+.nivel.pulsado{transform:scale(1.04,.9)!important}
+.nivel.pulsado .ficha{animation:none;transform:translateY(5px);box-shadow:0 2px 0 var(--noche)}
+.suelta{animation:suelta .34s ease-out!important}
+.no{animation:no .38s ease-in-out!important}
+
+/* ---- Botón de pausa: cabujón de amatista, arriba y centrado entre los dos contadores ---- */
+#b-pausa{--g1:#D9B8FF;--g2:#8C5BFF;--g3:#4A22B8;--h:5px;display:none;position:absolute;left:50%;top:calc(9px + env(safe-area-inset-top));width:46px;height:46px;margin-left:-23px;box-sizing:border-box;padding:0;border-width:3px;border-radius:50%}
+#b-pausa.vista{display:flex}
+#b-pausa svg{display:block;width:22px;height:22px}
+
+/* ---- Panel de pausa: cubre la partida y recibe todos los toques ---- */
+#pausa{display:none;position:absolute;inset:0;box-sizing:border-box;align-items:center;justify-content:center;padding:calc(20px + env(safe-area-inset-top)) 22px calc(20px + env(safe-area-inset-bottom));background:rgba(6,8,30,.72);text-align:center}
+#pausa.vista{display:flex}
+#z-panel{width:100%;max-width:310px;box-sizing:border-box;padding:0 20px 24px;display:flex;flex-direction:column;align-items:center;gap:10px;animation:cae .4s var(--rebote) backwards}
+#z-titulo{margin:-24px 26px 8px;font-size:34px;padding:6px 24px 9px}
+.z-col{width:100%;display:flex;flex-direction:column;align-items:stretch;gap:16px}
+#pausa.duda #z-opciones,#pausa:not(.duda) #z-confirma{display:none}
+#z-continuar{margin-bottom:4px}
+#z-pregunta{font-size:26px;line-height:1.1;-webkit-text-stroke:5px var(--tinta);paint-order:stroke fill}
+#z-aviso{margin:-10px 0 2px;font-size:15px;line-height:1.25;color:#BFD0FF}
+#z-confirma .fila{gap:14px;flex-wrap:nowrap}
+#z-confirma .fila .boton{flex:1;font-size:24px;padding:13px 10px 16px}
+#z-sonido .equis{display:none}
+#z-sonido.mudo{--g1:#C8D0E8;--g2:#7C88B0;--g3:#4A5480}
+#z-sonido.mudo .equis{display:block}
+#z-sonido.mudo .ondas{display:none}
+@media (max-height:660px){.z-col{gap:11px}#z-opciones .boton:not(.mini){padding-top:8px;padding-bottom:10px}#z-titulo{font-size:28px}}
+
+/* ---- Lista de idiomas: cubre la pausa o el campamento; ocho botones con el nombre nativo ---- */
+#idiomas{display:none;position:absolute;inset:0;z-index:50;box-sizing:border-box;align-items:center;justify-content:center;padding:calc(20px + env(safe-area-inset-top)) 22px calc(20px + env(safe-area-inset-bottom));background:rgba(6,8,30,.82);text-align:center}
+#idiomas.vista{display:flex}
+#l-panel{width:100%;max-width:310px;box-sizing:border-box;padding:0 16px 22px;display:flex;flex-direction:column;align-items:center;gap:16px;animation:cae .4s var(--rebote) backwards}
+#l-titulo{margin:-24px 26px 2px;font-size:30px;padding:6px 24px 9px}
+#l-lista{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:15px 10px}
+#l-lista .boton{--h:5px;border-width:3px;font-size:16px;padding:9px 6px 11px}
+
+/* ---- Tarjeta «¿Seguir?» (anuncio con recompensa al perder): cubre la partida, con cuenta atrás ---- */
+#seguir{display:none;position:absolute;inset:0;box-sizing:border-box;align-items:center;justify-content:center;padding:calc(20px + env(safe-area-inset-top)) 22px calc(20px + env(safe-area-inset-bottom));background:rgba(6,8,30,.72);text-align:center}
+#seguir.vista{display:flex}
+#s-panel{width:100%;max-width:300px;box-sizing:border-box;padding:0 20px 16px;display:flex;flex-direction:column;align-items:center;gap:12px;animation:cae .4s var(--rebote) backwards}
+#s-titulo{margin:-24px 26px 0;font-size:34px;padding:6px 24px 9px}
+.s-reloj{position:relative;width:104px;height:104px}
+.s-reloj svg{display:block;width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
+.s-reloj circle{fill:none;stroke-width:10;stroke-linecap:round}
+.s-fondo{stroke:rgba(4,8,40,.85)}
+#s-aro{stroke:#7FF3F0;stroke-dasharray:264;stroke-dashoffset:0}
+#s-cuenta{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:50px;line-height:1;color:#FFF8E7;-webkit-text-stroke:7px var(--tinta);paint-order:stroke fill;text-shadow:0 4px 0 var(--tinta)}
+#s-info{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;margin:0;font-size:16px;line-height:1.1;color:#BFF6FF;-webkit-text-stroke:4px var(--tinta);paint-order:stroke fill}
+#s-info span:empty{display:none}
+#s-info .ico{width:22px;height:22px}
+#s-si .ico{width:30px;height:30px}
+#s-no{margin:2px 0 0;padding:8px 16px;border:0;background:none;font:inherit;font-size:14px;line-height:1.1;color:#BFD0FF;text-decoration:underline;cursor:pointer;touch-action:manipulation;-webkit-appearance:none;appearance:none}
+#seguir.viendo #s-si,#seguir.viendo #s-no{pointer-events:none;opacity:.6}
+
+/* =====================  PORTADA (menú principal)  =====================
+   Sin panel: debajo se ve la escena 3D viva (src/portada.js): portal brillando, horda al fondo, tropa a
+   contraluz y el arco legendario en su haz de luz. Solo un velo oscuro neutro arriba y abajo para que
+   se lean el logo y los botones. El centro queda libre para el arco y el portal.
+   #marco.saliendo = transición a la partida (lo pone principal.js mientras vuela la cámara).
+   #marco.sin3d    = no se pudo montar la escena: fondo de reserva. */
+#menu{padding:0;gap:0;background:none;overflow:hidden}
+#marco.sin3d #menu{background:radial-gradient(circle at 50% 34%,#5A1A2E 0%,#1E0C2C 50%,#07050F 100%)}
+#menu::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(95% 30% at 50% 13%,rgba(10,8,30,.55),rgba(10,8,30,0) 78%),linear-gradient(180deg,rgba(8,6,24,.55) 0%,rgba(8,6,24,0) 27%,rgba(8,6,24,0) 58%,rgba(8,6,24,.7) 100%)}
+#marco.saliendo #menu{display:flex;pointer-events:none}
+#marco.saliendo #menu::before{animation:fuera .4s ease-out forwards}
+.p-oro{position:absolute;right:12px;top:calc(13px + env(safe-area-inset-top))}
+
+/* Logo: la imagen assets/ui/logo.png (escudo de zafiro con «ARROW / LEGION»; ya trae su contorno y su
+   sombra: sin marco ni filtros). Entra con rebote, flota suave y unas estrellitas centellean alrededor. */
+.p-logo{position:absolute;left:0;right:0;top:calc(6.5% + env(safe-area-inset-top));display:flex;justify-content:center;pointer-events:none}
+.p-flota{position:relative;width:min(86%,410px);display:flex;flex-direction:column;align-items:center;animation:pFlota 3.2s ease-in-out infinite alternate}
+@keyframes pFlota{0%{transform:translateY(0)}100%{transform:translateY(-5px)}}
+.p-titulo{position:relative;width:100%;margin:0;font-size:0;line-height:0}
+.p-img{display:block;width:100%;height:auto;pointer-events:none;-webkit-user-drag:none}
+.p-est{position:absolute;width:0;height:0;font-style:normal;font-size:26px;line-height:0;text-align:center;color:#FFFFFF;text-shadow:0 0 10px #FFF3A0,0 0 18px #FFC53A;opacity:0;animation:pCentellea 3.4s ease-in-out infinite}
+.p-est::before{content:"✦";position:absolute;left:-.5em;top:0;width:1em}
+@keyframes pCentellea{0%,55%,100%{opacity:0;transform:scale(.2) rotate(0)}70%{opacity:1;transform:scale(1.25) rotate(60deg)}85%{opacity:0;transform:scale(.4) rotate(120deg)}}
+/* Placa de debajo del logo («ARCHER ARMY» / «EJÉRCITO ARQUERO»): turquesa con filete de oro y letra
+   blanca espaciada con sombra oscura. */
+.p-cinta{position:relative;overflow:hidden;display:inline-block;margin:-2px 0 0;padding:6px 22px 7px;border-radius:10px;border:3px solid transparent;background:linear-gradient(180deg,rgba(255,255,255,.26),rgba(255,255,255,0) 46%) padding-box,linear-gradient(180deg,#14BFC0 0%,#0B7F86 55%,#064A52 100%) padding-box,var(--oro) border-box;box-shadow:0 4px 0 #032A30,0 12px 18px rgba(0,0,0,.5);font-size:17px;line-height:1.1;font-weight:900;letter-spacing:3px;text-transform:uppercase;white-space:nowrap;color:#FFFFFF;text-shadow:0 2px 0 #03282E,0 0 6px rgba(3,40,46,.7)}
+.p-cinta::after{content:"";position:absolute;top:0;bottom:0;left:0;width:30%;background:linear-gradient(100deg,rgba(255,255,255,0),rgba(220,255,255,.45) 50%,rgba(255,255,255,0));transform:translateX(-130%);animation:gp-pasa 3.8s ease-in-out 1.2s infinite;pointer-events:none}
+
+/* JUGAR: gema cálida (ámbar → naranja → rubí) con halo de rayos, pulso, brillo que pasa y chispas. */
+.p-jugar{position:absolute;left:0;right:0;top:67%;display:flex;justify-content:center;align-items:center;pointer-events:none}
+.p-luz{position:absolute;left:50%;top:50%;width:360px;height:230px;margin:-115px 0 0 -180px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,214,90,.8),rgba(255,120,40,.3) 55%,rgba(255,120,40,0));pointer-events:none}
+.p-halo{position:absolute;left:50%;top:50%;width:340px;height:340px;margin:-170px 0 0 -170px;border-radius:50%;background:repeating-conic-gradient(rgba(255,240,170,.55) 0 10deg,rgba(255,240,170,0) 10deg 20deg);-webkit-mask-image:radial-gradient(circle,#000 24%,transparent 68%);mask-image:radial-gradient(circle,#000 24%,transparent 68%);animation:gp-gira 16s linear infinite;pointer-events:none}
+.boton.jugar{--g1:#FFF27A;--g2:#FF8A00;--g3:#F0244E;--h:10px;pointer-events:auto;flex-direction:column;gap:0;min-width:236px;padding:12px 42px 15px;border-width:5px;font-size:50px;line-height:1;letter-spacing:1px;-webkit-text-stroke:6px #5A0A1E;text-shadow:0 5px 0 #5A0A1E;box-shadow:0 var(--h) 0 #5A0A1E,0 calc(var(--h) + 8px) 18px rgba(40,0,20,.55),0 0 0 4px rgba(255,255,255,.4),0 0 30px 6px rgba(255,190,60,.75);animation:pPulso .9s ease-in-out infinite alternate}
+.boton.jugar.pulsado{box-shadow:0 2px 0 #5A0A1E,0 0 0 4px rgba(255,255,255,.4),0 0 24px 4px rgba(255,190,60,.75)}
+@keyframes pPulso{0%{transform:scale(1)}100%{transform:scale(1.06)}}
+.p-jt{display:flex;align-items:center;gap:8px}
+.p-jt .ico{width:.78em;height:.78em}
+.p-nivel{margin-top:5px;max-width:250px;font-size:15px;line-height:1.1;letter-spacing:.3px;color:#FFF3C4;-webkit-text-stroke:4px #5A0A1E;text-shadow:0 2px 0 #5A0A1E;white-space:normal;text-align:center}
+.p-brillo{position:absolute;inset:0;z-index:-1;border-radius:inherit;overflow:hidden;pointer-events:none}
+.p-brillo>i{position:absolute;top:0;bottom:0;left:0;width:30%;background:linear-gradient(100deg,rgba(255,255,255,0),rgba(255,255,255,.9) 50%,rgba(255,255,255,0));transform:translateX(-130%);animation:gp-pasa 2s ease-in-out infinite}
+.p-chispa{position:absolute;left:50%;top:50%;width:0;height:0;font-style:normal;font-size:20px;line-height:0;color:#FFF8D8;text-shadow:0 0 8px #FFC53A;opacity:0;animation:pChispa 2.2s ease-out infinite;pointer-events:none}
+.p-chispa::before{content:"✦"}
+@keyframes pChispa{0%{opacity:0;transform:translateY(0) scale(.3) rotate(0)}15%{opacity:1}100%{opacity:0;transform:translateY(-78px) scale(1.1) rotate(140deg)}}
+
+/* Campamento y Mapa: gemas redondas en las esquinas de abajo, con su rótulo debajo (puede partir en dos). */
+.p-esquinas{position:absolute;left:18px;right:18px;bottom:calc(34px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;pointer-events:none}
+.boton.redondo{--h:6px;width:72px;height:72px;box-sizing:border-box;padding:0;border-radius:50%;pointer-events:auto}
+.boton.redondo::before{left:16%;right:16%;top:4px;height:40%}
+.boton.redondo .ico{width:38px;height:38px}
+.p-rot{position:absolute;left:50%;top:calc(100% + 10px);width:104px;transform:translateX(-50%);font-size:13px;line-height:1.05;white-space:normal;text-align:center;-webkit-text-stroke:4px var(--tinta);text-shadow:0 2px 0 var(--tinta)}
+@media (max-height:700px){.p-jugar{top:63%}.boton.jugar{font-size:42px;min-width:200px;padding:10px 32px 13px}.p-cinta{font-size:15px;letter-spacing:2px}}
+
+/* Entrada de la portada: el logo cae con rebote; el botón hace «pop»; lo demás sube. Dura < 0,9 s. */
+#menu.entra>*{animation:none}
+#menu.entra .p-logo{animation:pLogo .72s .1s cubic-bezier(.3,1.25,.5,1) backwards}
+@keyframes pLogo{0%{opacity:0;transform:translateY(-260px) scale(.5) rotate(-10deg)}45%{opacity:1;transform:translateY(14px) scale(1.12,.86) rotate(2deg)}65%{transform:translateY(-8px) scale(.95,1.07) rotate(-1deg)}82%{transform:translateY(3px) scale(1.02,.98)}100%{transform:none}}
+#menu.entra .p-jugar{animation:pPop .5s .3s var(--rebote) backwards}
+@keyframes pPop{0%{opacity:0;transform:scale(.2)}60%{opacity:1}}
+#menu.entra .p-oro{animation:cae .44s .2s var(--rebote) backwards}
+#menu.entra .redondo{animation:pSubeE .45s .36s var(--rebote) backwards}
+@keyframes pSubeE{0%{opacity:0;transform:translateY(90px) scale(.6)}}
+/* Salida hacia la partida (≤ 0,4 s): el logo sube, el botón estalla, lo demás se apaga. */
+#marco.saliendo .p-logo{animation:pFueraA .34s ease-in forwards}
+@keyframes pFueraA{to{opacity:0;transform:translateY(-220px) scale(.8)}}
+#marco.saliendo .p-jugar{animation:pFueraJ .32s ease-out forwards}
+@keyframes pFueraJ{30%{opacity:1;transform:scale(1.15)}100%{opacity:0;transform:scale(1.7)}}
+#marco.saliendo .p-oro,#marco.saliendo .p-esquinas,#marco.saliendo #b-sonido{animation:fuera .25s ease-out forwards}
+
+/* ---- Campamento ---- */
+#tienda,#mapa{justify-content:flex-start;padding-top:calc(14px + env(safe-area-inset-top))}
+#tienda .fila,#mapa .fila{margin-top:auto;padding-top:8px;padding-bottom:10px}
+#t-lista{width:100%;display:flex;flex-direction:column;gap:12px}
+.mejora{position:relative;display:flex;align-items:center;gap:10px;padding:9px 10px 11px;border-radius:24px;border:3px solid transparent;background:radial-gradient(120% 70% at 50% 0%,rgba(140,170,255,.25),rgba(140,170,255,0) 70%) padding-box,linear-gradient(180deg,#24349C,#0E1650) padding-box,var(--oro) border-box;color:#FFF8E7;box-shadow:0 6px 0 var(--noche),0 10px 14px rgba(0,0,20,.4)}
+.mejora::after{top:-1px;font-size:18px;text-align:left;animation:recorre 7s ease-in-out infinite}
+.mejora:nth-child(2)::after{animation-delay:1.4s}
+.mejora:nth-child(3)::after{animation-delay:2.8s}
+.mejora:nth-child(4)::after{animation-delay:4.2s}
+.mejora:nth-child(5)::after{animation-delay:5.6s}
+.mejora.salta{animation:salta .46s ease-out}
+.m-ico{position:relative;overflow:hidden;flex:none;width:46px;height:46px;box-sizing:border-box;border-radius:50%;border:3px solid #F0B429;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 0 var(--noche)}
+.m-ico::before{content:"";position:absolute;left:12%;right:12%;top:2px;height:42%;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.75),rgba(255,255,255,.05));pointer-events:none}
+.m-ico svg{position:relative;width:28px;height:28px}
+.m-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;text-align:left;overflow-wrap:break-word}
+.m-txt b{font-size:17px;line-height:1.1}
+.m-txt span{font-size:12px;line-height:1.15;color:#BFD0FF}
+/* Barra de nivel: se rellena con un «pop» al comprar */
+.nv{position:relative;height:16px;border-radius:999px;border:2px solid #F0B429;background:#060A2C;overflow:hidden}
+.nv-r{position:absolute;inset:0;background:linear-gradient(180deg,#9FF0FF,#2E86FF 55%,#1746F0);transform-origin:left center;transition:transform .35s var(--rebote)}
+.nv em{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;line-height:1;white-space:nowrap;color:#FFF8E7;-webkit-text-stroke:3px var(--tinta);paint-order:stroke fill}
+/* Vista previa de la mejora: lo que hay ahora y lo que habrá al comprar */
+.m-prev{display:flex;flex-direction:column;gap:3px;margin-top:2px;padding:5px 8px;border-radius:14px;background:rgba(4,8,40,.55);font-size:11px;line-height:1.2}
+.pv{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:16px}
+.pv .et{flex:none;min-width:48px;opacity:.7}
+.pv .tx{flex:1;min-width:90px}
+.pv.sig{color:#7FF3F0}
+.pv.sig .et{opacity:1}
+.chapas{display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.ch{display:block;flex:none;box-sizing:border-box;border:2px solid var(--tinta);border-radius:50%}
+.ch.r0{width:10px;height:10px;background:#14BFC0}
+.ch.r1{width:15px;height:15px;background:#7FF3F0;box-shadow:inset 0 0 0 2px #EFD772}
+.ch.r2{width:18px;height:18px;margin:0 2px;background:radial-gradient(circle at 35% 30%,#FFF6C2,#FFB000 60%,#C97400)}
+.ch.r3{width:24px;height:24px;background:radial-gradient(circle at 35% 30%,#FFFFFF,#FFF3C4 50%,#FFB000);box-shadow:inset 0 0 0 3px #FFB000}
+.fl{display:block;flex:none;box-sizing:content-box;border:2px solid var(--tinta);border-radius:999px}
+.boton.compra{flex:none;gap:5px;min-width:92px;font-size:17px;padding:9px 10px 11px;border-width:3px;--h:5px}
+.boton.compra .ico{width:20px;height:20px}
+
+/* ---- Mapa: fichas en cabujón, en zigzag, unidas por un camino de perlas ---- */
+#p-niveles{position:relative;width:100%;max-width:420px}
+.camino{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.camino line{stroke:rgba(190,210,255,.35);stroke-width:8;stroke-linecap:round;stroke-dasharray:1 17}
+.camino line.hecho{stroke:#FFE27A}
+.nivel{position:relative;display:block;width:100%;height:92px;margin:0;padding:0;border:0;background:none;font:inherit;color:#FFF8E7;cursor:pointer;touch-action:manipulation;-webkit-appearance:none;appearance:none;transition:transform .08s}
+.ficha{position:absolute;left:20%;top:10px;width:72px;height:72px;margin-left:-36px;box-sizing:border-box;border-radius:50%;border:4px solid transparent;background:radial-gradient(90% 60% at 50% 0%,rgba(255,255,255,.6),rgba(255,255,255,0) 60%) padding-box,linear-gradient(180deg,var(--cielo) 0%,var(--cielo) 48%,var(--suelo) 48%,var(--suelo) 100%) padding-box,var(--oro) border-box;box-shadow:0 7px 0 var(--noche),0 12px 12px rgba(0,0,20,.4);display:flex;align-items:center;justify-content:center}
+.nivel.der .ficha{left:80%}
+.nivel.elegido .ficha{box-shadow:0 0 0 3px #BFF6FF,0 7px 0 var(--noche),0 12px 12px rgba(0,0,20,.4)}
+.nivel.siguiente .ficha{animation:botecito .5s ease-in-out infinite alternate}
+.nivel.cerrado{cursor:default}
+.nivel.cerrado .ficha{filter:grayscale(.9)}
+.nivel.cerrado .n-txt{opacity:.7}
+.n-num{font-size:34px;line-height:1;-webkit-text-stroke:6px var(--tinta);paint-order:stroke fill;text-shadow:0 3px 0 var(--tinta)}
+.n-est{position:absolute;right:-13px;top:-13px;width:34px;height:34px}
+.n-est .ico{width:100%;height:100%}
+.nivel.no .n-est{animation:sacude .38s ease-in-out}
+.n-txt{position:absolute;top:0;bottom:6px;left:calc(20% + 50px);right:2px;display:flex;flex-direction:column;justify-content:center;gap:3px;text-align:left}
+.nivel.der .n-txt{left:2px;right:calc(20% + 50px);text-align:right}
+.n-txt b{font-size:24px;line-height:1;-webkit-text-stroke:5px var(--tinta);paint-order:stroke fill;text-shadow:0 3px 0 var(--tinta)}
+.n-txt small{font-size:13px;line-height:1.15;color:#BFD0FF;-webkit-text-stroke:4px var(--tinta);paint-order:stroke fill}
+
+/* ---- Final. La derrota es un panel de joyero (acero); la victoria usa el tema Gran Premio ---- */
+#fin{justify-content:center;gap:16px;background:rgba(6,8,30,.74)}
+#fin.victoria{background:radial-gradient(circle at 50% 35%,rgba(120,30,90,.62),rgba(24,4,26,.9))}
+#fin .panel{width:100%;max-width:340px;box-sizing:border-box;margin-top:26px;padding:0 16px 18px;display:flex;flex-direction:column;align-items:center;gap:6px}
+#fin .panel.golpe{animation:golpe .22s ease-out}
+#f-titulo{margin-top:-26px;margin-bottom:6px;font-size:36px;padding:7px 22px}
+#fin.derrota .cinta{background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,0) 50%) padding-box,linear-gradient(180deg,#C8D0E8,#7C88B0 55%,#4A5480) padding-box,var(--oro) border-box;color:#FFF8E7;-webkit-text-stroke:5px var(--tinta);paint-order:stroke fill}
+#fin.derrota .panel{transform:rotate(-2.5deg)}
+#fin.derrota.entra .panel{animation:caeLadeada .6s cubic-bezier(.3,1.1,.5,1) backwards}
+#fin p{margin:0;font-size:15px;line-height:1.2}
+#f-pista{font-size:12px!important;opacity:.8}
+#f-estrellas{display:flex;align-items:flex-end;gap:6px;margin:2px 0 0}
+.est{display:block;width:54px;height:54px}
+.est:nth-child(2){width:68px;height:68px;margin-bottom:6px}
+.est svg{display:block;width:100%;height:100%;overflow:visible}
+.est path{fill:rgba(20,10,50,.55);stroke:rgba(255,200,120,.35);stroke-width:2;stroke-linejoin:round}
+.est.gana path{fill:#FFC53A;stroke:#4A0A18}
+.est.gana svg{animation:estampa .34s ease-out both}
+.f-oro{display:flex;align-items:center;gap:8px;margin:4px 0 2px;font-size:50px;line-height:1;color:#FFE27A}
+.f-oro b{display:inline-block;-webkit-text-stroke:9px var(--tinta);paint-order:stroke fill;text-shadow:0 6px 0 var(--tinta)}
+#fin.victoria .f-oro b{-webkit-text-stroke-color:#4A0A18;text-shadow:0 6px 0 #4A0A18}
+.f-oro .ico{width:44px;height:44px}
+/* «×2 oro» (anuncio con recompensa): bajo el oro; solo se enseña si hay anuncio disponible */
+#f-x2{display:none;--h:6px;gap:6px;margin:4px 0 8px;padding:7px 18px 9px;font-size:28px;line-height:1}
+#f-x2.vista{display:inline-flex;animation:respira 1s ease-in-out infinite alternate}
+#f-x2.viendo{pointer-events:none;opacity:.6}
+#f-x2 .ico{width:28px;height:28px}
+#f-tubo{width:84%;margin:0 0 4px}
+#f-relleno{transition:transform .5s ease-out .3s}
+#fin .fila{padding-bottom:10px}
+
+/* ---- Botón de sonido: cabujón redondo de zafiro ---- */
+#b-sonido{--h:5px;display:none;position:absolute;left:12px;top:calc(12px + env(safe-area-inset-top));width:48px;height:48px;box-sizing:border-box;padding:0;border-radius:50%;border:3px solid transparent;background:radial-gradient(100% 75% at 50% -5%,rgba(255,255,255,.65),rgba(255,255,255,0) 58%) padding-box,linear-gradient(180deg,#8CCBFF,#2468FF 52%,#0B2FA8) padding-box,var(--oro) border-box;box-shadow:0 5px 0 var(--noche),0 9px 10px rgba(0,0,20,.4);align-items:center;justify-content:center;cursor:pointer;touch-action:manipulation;transition:transform .08s}
+#marco.con-ui #b-sonido{display:flex}
+#b-sonido svg{width:28px;height:28px}
+#b-sonido .equis{display:none}
+#b-sonido.mudo{background:radial-gradient(100% 75% at 50% -5%,rgba(255,255,255,.6),rgba(255,255,255,0) 58%) padding-box,linear-gradient(180deg,#C8D0E8,#7C88B0 52%,#4A5480) padding-box,var(--oro) border-box}
+#b-sonido.mudo .equis{display:block}
+#b-sonido.mudo .ondas{display:none}
+
+/* ---- Carga: el logo (o «ARROW LEGION» en texto mientras llega la imagen) y la placa turquesa ---- */
+#carga{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background-color:#0A103A;background-image:radial-gradient(circle at 18px 18px,rgba(190,220,255,.22) 1.5px,transparent 2.5px),radial-gradient(circle at 50px 46px,rgba(255,230,150,.18) 1px,transparent 2px),radial-gradient(circle at 50% 34%,#2E48C8 0%,#131C6A 45%,#070B2A 100%);background-size:64px 64px,64px 64px,100% 100%;text-align:center;padding:0 12%}
+#carga.fuera{animation:sube .3s ease-in forwards;pointer-events:none}
+.c-marca{flex:none;width:113%;display:flex;justify-content:center;align-items:center}
+#carga h1{margin:0;font-size:min(38px,9.6vw);white-space:nowrap;-webkit-text-stroke:9px var(--tinta);paint-order:stroke fill;text-shadow:0 6px 0 var(--tinta);transform:rotate(-3deg);animation:mece .9s ease-in-out infinite alternate}
+#c-logo{display:none;width:min(100%,410px);height:auto;animation:pFlota 1.2s ease-in-out infinite alternate}
+.c-marca.lista #c-logo{display:block}
+.c-marca.lista h1{display:none}
+#carga h2{margin:2px 0 30px}
+#carga .tubo{width:100%;height:26px;box-sizing:content-box}
+#c-relleno{background:linear-gradient(180deg,#FFF3A0,#FFC53A 50%,#C98200);transition:transform .15s}
+#c-texto{margin:14px 0 0;font-size:18px;-webkit-text-stroke:4px var(--tinta);paint-order:stroke fill;text-shadow:0 3px 0 var(--tinta);overflow-wrap:break-word;max-width:100%}
+
+/* =====================  TEMA «GRAN PREMIO» (reutilizable en pantallas de premio)  =====================
+   .granpremio      marco de marquesina (rojo y oro, redondeado) sobre fondo ciruela.
+   .gp-luces        hijo directo: las bombillas (las coloca bombillas() de src/granpremio.js).
+   .gp-barrido      hijo directo: <i class="gp-barrido"><i></i></i>, el brillo dorado que pasa.
+   .gp-titulo       título dorado en placa roja con brillo que pasa (necesita data-t con el texto).
+   .gp-fondo>.gp-rayos   rayos dorados que giran despacio por detrás (brillo barato, sin bloom).
+   .gp-lluvia       estrellas que caen (las crea lluvia()).
+   Versión contenida: una sola persecución de luces, un único halo fijo. */
+.granpremio{--gp1:#6A1670;--gp2:#2A0A3A;border:13px solid transparent;border-radius:38px;background:radial-gradient(120% 60% at 50% 0%,rgba(255,200,120,.22),rgba(255,200,120,0) 70%) padding-box,linear-gradient(180deg,var(--gp1),var(--gp2)) padding-box,linear-gradient(180deg,#C2183A,#6A0A22) border-box;box-shadow:0 0 0 3px #FFC53A,0 0 0 5px #7A4A00,0 10px 0 5px #2A0612,0 0 30px rgba(255,190,60,.5);color:#FFF3C4}
+.granpremio::before,.granpremio::after{color:#FFF3A0;text-shadow:0 0 10px #FFC53A}
+.gp-luces{display:none;position:absolute;inset:-6.5px;pointer-events:none}
+.granpremio>.gp-luces{display:block}
+.gp-b{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#FFFFFF,#FFF3A0 45%,#FFC53A);box-shadow:0 0 6px 1px rgba(255,210,90,.9);animation:gp-enciende .2s ease-out both,gp-luz .9s linear infinite}
+@keyframes gp-enciende{0%{opacity:0;transform:scale(.2)}100%{opacity:1;transform:scale(1)}}
+@keyframes gp-luz{0%,40%{opacity:1}55%,100%{opacity:.3}}
+.gp-barrido{display:none;position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
+.granpremio>.gp-barrido{display:block}
+.gp-barrido>i{position:absolute;top:0;bottom:0;left:0;width:34%;background:linear-gradient(100deg,rgba(255,255,255,0),rgba(255,240,180,.7) 50%,rgba(255,255,255,0));transform:translateX(-130%);animation:gp-pasa 1.2s ease-in-out infinite}
+@keyframes gp-pasa{0%{transform:translateX(-130%)}70%,100%{transform:translateX(420%)}}
+.gp-titulo{position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:999px;border:3px solid #FFC53A;background:linear-gradient(180deg,#E8243E,#8E0F28);box-shadow:0 5px 0 #3A0612,0 0 16px rgba(255,190,60,.6);line-height:1.1;white-space:nowrap;color:#C98200;-webkit-text-stroke:7px #4A0A18;paint-order:stroke fill;text-shadow:none}
+.gp-titulo::after{content:attr(data-t);position:absolute;inset:0;display:flex;align-items:center;justify-content:center;-webkit-text-stroke:0 transparent;background:linear-gradient(180deg,#FFF9C8 0%,#FFD23A 40%,#C98200 56%,#FFE27A 76%,#B87400 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+.gp-titulo::before{content:"";position:absolute;z-index:1;top:0;bottom:0;left:0;width:30%;background:linear-gradient(100deg,rgba(255,255,255,0),rgba(255,255,255,.75) 50%,rgba(255,255,255,0));transform:translateX(-130%);animation:gp-pasa 2.4s ease-in-out infinite;pointer-events:none}
+.gp-fondo,.gp-lluvia{display:none;position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.gp-fondo{z-index:-1}
+.gp-lluvia{z-index:1}
+#fin.victoria .gp-fondo,#fin.victoria .gp-lluvia{display:block;animation:none}
+.gp-rayos{position:absolute;left:50%;top:34%;width:160%;aspect-ratio:1;margin:-80% 0 0 -80%;border-radius:50%;background:repeating-conic-gradient(rgba(255,210,90,.2) 0 9deg,rgba(255,210,90,0) 9deg 18deg);-webkit-mask-image:radial-gradient(circle,#000 18%,transparent 66%);mask-image:radial-gradient(circle,#000 18%,transparent 66%);animation:gp-gira 22s linear infinite}
+@keyframes gp-gira{to{transform:rotate(360deg)}}
+.gp-lluvia>i{position:absolute;top:-30px;font-style:normal;line-height:1;color:#FFE27A;text-shadow:0 0 8px rgba(255,200,80,.9);opacity:0;animation:gp-cae 3s linear infinite}
+@keyframes gp-cae{0%{opacity:0;transform:translateY(0) rotate(0)}8%{opacity:1}85%{opacity:1}100%{opacity:0;transform:translateY(var(--cae,700px)) rotate(300deg)}}
+/* La placa de premio de la partida: el mismo tema, más pequeña */
+.placa.granpremio{border-width:9px;border-radius:30px;padding:14px 30px 16px;color:#FFE27A;-webkit-text-stroke:7px #4A0A18;text-shadow:0 4px 0 #4A0A18}
+.placa.granpremio>.gp-luces{inset:-4.5px}
+.placa.granpremio .tor{display:none}
+.placa.granpremio small{border:3px solid #FFC53A;background:linear-gradient(180deg,#E8243E,#8E0F28);color:#FFF3C4;box-shadow:0 4px 0 #3A0612}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
+</head>
+<body>
+<!-- Iconos dibujados una vez y reutilizados con <use> -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-moneda" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9.5" fill="#FFD34D" stroke="#0B1240" stroke-width="2.4"/>
+    <circle cx="12" cy="12" r="5" fill="#FFB000" stroke="#C6A636" stroke-width="1.5"/>
+    <path d="M6.5 9.5a6 6 0 0 1 4-4" fill="none" stroke="#FFF8E7" stroke-width="2" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-tropa" viewBox="0 0 24 24">
+    <path d="M4 22a8 8 0 0 1 16 0z" fill="#FFF8E7" stroke="#0B1240" stroke-width="2.2" stroke-linejoin="round"/>
+    <circle cx="12" cy="8" r="5" fill="#FFF8E7" stroke="#0B1240" stroke-width="2.2"/>
+    <path d="M6.5 7.5a5.5 5.5 0 0 1 11 0z" fill="#EFD772" stroke="#0B1240" stroke-width="2" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-arco" viewBox="0 0 24 24">
+    <path d="M7 3c11 3 11 15 0 18" fill="none" stroke="#0B1240" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M7 3c11 3 11 15 0 18" fill="none" stroke="#FFF8E7" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M7 3v18" fill="none" stroke="#0B1240" stroke-width="1.6"/>
+    <path d="M3 12h15" fill="none" stroke="#0B1240" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M17 9l4 3-4 3z" fill="#FFF8E7" stroke="#0B1240" stroke-width="1.6" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-calavera" viewBox="0 0 24 24">
+    <path d="M12 2.5a8 8 0 0 0-8 8c0 2.8 1.3 4.6 3 5.8V19a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 17 19v-2.7c1.7-1.2 3-3 3-5.8a8 8 0 0 0-8-8z" fill="#FFF8E7" stroke="#0B1240" stroke-width="2.2" stroke-linejoin="round"/>
+    <circle cx="8.8" cy="11" r="2.1" fill="#0B1240"/><circle cx="15.2" cy="11" r="2.1" fill="#0B1240"/>
+    <path d="M12 13.5l-1.2 2.2h2.4z" fill="#0B1240"/>
+    <path d="M10 18v2.5M14 18v2.5" stroke="#0B1240" stroke-width="1.5"/>
+  </symbol>
+  <symbol id="i-candado" viewBox="0 0 24 24">
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" fill="none" stroke="#0B1240" stroke-width="5" stroke-linecap="round"/>
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" fill="none" stroke="#CFD6EC" stroke-width="2" stroke-linecap="round"/>
+    <rect x="4.5" y="10" width="15" height="11.5" rx="4" fill="#EFD772" stroke="#0B1240" stroke-width="2.2"/>
+    <circle cx="12" cy="15" r="1.8" fill="#0B1240"/><path d="M12 15v3.2" stroke="#0B1240" stroke-width="2" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-estrella" viewBox="0 0 24 24">
+    <path d="M12 2l3 7h7l-5.5 4.5 2 7.5-6.5-4.5L5.5 21l2-7.5L2 9h7z" fill="#FFC53A" stroke="#0B1240" stroke-width="2.2" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-jugar" viewBox="0 0 24 24">
+    <path d="M7 4l13 8-13 8z" fill="#FFF8E7" stroke="#0B1240" stroke-width="2.4" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-tienda" viewBox="0 0 24 24">
+    <path d="M12 4L2.5 20.5h19z" fill="#FFF8E7" stroke="#0B1240" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M12 11l-3.2 9.5h6.4z" fill="#0B1240"/>
+    <path d="M12 4V1.5l4 1.3-4 1.2" fill="#F03A2E" stroke="#0B1240" stroke-width="1.4" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-mapa" viewBox="0 0 24 24">
+    <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z" fill="#FFF8E7" stroke="#0B1240" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M9 4v14M15 6v14" stroke="#0B1240" stroke-width="1.6"/>
+    <circle cx="12" cy="11" r="1.6" fill="#F03A2E"/>
+  </symbol>
+  <symbol id="i-volver" viewBox="0 0 24 24">
+    <path d="M11 4L3 12l8 8v-5h10V9H11z" fill="#FFF8E7" stroke="#0B1240" stroke-width="2.2" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-repetir" viewBox="0 0 24 24">
+    <path d="M19 12a7 7 0 1 1-2.3-5.2" fill="none" stroke="#0B1240" stroke-width="6" stroke-linecap="round"/>
+    <path d="M19 12a7 7 0 1 1-2.3-5.2" fill="none" stroke="#FFF8E7" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M14.5 7.5h5.5V2z" fill="#FFF8E7" stroke="#0B1240" stroke-width="1.8" stroke-linejoin="round"/>
+  </symbol>
+  <!-- Vídeo con recompensa: pantallita con ▶ -->
+  <symbol id="i-video" viewBox="0 0 24 24">
+    <rect x="2.5" y="4.5" width="19" height="15" rx="4.5" fill="#FFF8E7" stroke="#0B1240" stroke-width="2.2"/>
+    <path d="M9.8 8.4l6 3.6-6 3.6z" fill="#E8123C" stroke="#0B1240" stroke-width="1.3" stroke-linejoin="round"/>
+  </symbol>
+  <!-- Idioma: globo -->
+  <symbol id="i-mundo" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9.5" fill="#FFF8E7" stroke="#0B1240" stroke-width="2.2"/>
+    <path d="M2.8 12h18.4M12 2.5c-5 5-5 14 0 19M12 2.5c5 5 5 14 0 19" fill="none" stroke="#0B1240" stroke-width="1.6" stroke-linecap="round"/>
+  </symbol>
+</svg>
+
+<div id="marco">
+  <canvas id="lienzo"></canvas>
+  <div id="hud">
+    <div id="destello"></div>
+    <div id="etiquetas"></div>
+    <div id="flotantes"></div>
+    <div id="barra">
+      <div class="pastilla mia" id="h-ptropas"><svg class="ico" viewBox="0 0 24 24"><use href="#i-tropa"/></svg><b id="h-tropas">0</b></div>
+      <div class="pastilla premio" id="h-poro"><b id="h-oro">0</b><svg class="ico" viewBox="0 0 24 24"><use href="#i-moneda"/></svg></div>
+    </div>
+    <div id="progreso">
+      <div class="tubo">
+        <div id="h-relleno" class="relleno"></div>
+        <i class="muesca" style="left:25%"></i><i class="muesca" style="left:50%"></i><i class="muesca" style="left:75%"></i>
+        <span id="h-nivel"></span>
+      </div>
+      <div class="jefe-chapa"><svg class="ico" viewBox="0 0 24 24"><use href="#i-calavera"/></svg></div>
+    </div>
+    <div class="fila-arco"><div id="h-arco"><svg class="ico" viewBox="0 0 24 24"><use href="#i-arco"/></svg><span id="h-arcot"></span></div></div>
+    <div id="jefe">
+      <div class="j-rot"><svg class="ico" viewBox="0 0 24 24"><use href="#i-calavera"/></svg><span id="j-nombre"></span></div>
+      <div class="tubo"><div id="j-relleno" class="relleno"></div></div>
+    </div>
+    <!-- Placa de anuncio. Con la clase granpremio (hud.premio) enciende bombillas y brillo dorado. -->
+    <div id="anuncio"><div class="placa" id="a-placa"><i class="gp-luces" id="a-luces"></i><i class="gp-barrido"><i></i></i><i class="tor a"></i><i class="tor b"></i><small id="a-encima"></small><span id="a-texto"></span></div></div>
+    <div id="tutorial">
+      <div class="t-pista">
+        <i class="t-fl izq"></i>
+        <div class="t-mano"><svg viewBox="0 0 64 80"><path d="M24 34V10a7 7 0 0 1 14 0v20l14 4a8 8 0 0 1 6 8v14a18 18 0 0 1-18 18H32a16 16 0 0 1-13-7L6 50a6 6 0 0 1 9-8l9 8z" fill="#FFF8E7" stroke="#0B1240" stroke-width="5" stroke-linejoin="round"/></svg></div>
+        <i class="t-fl der"></i>
+      </div>
+      <div class="t-rotulo cinta mia" data-txt="tutorial.arrastra">DRAG</div>
+    </div>
+  </div>
+
+  <!-- Botón de pausa: solo visible con la partida en marcha (lo enciende principal.js) -->
+  <button id="b-pausa" class="boton" type="button" aria-label="Pause" data-txt-aria="pausa.aria">
+    <svg viewBox="0 0 24 24"><rect x="4.5" y="3.5" width="5.5" height="17" rx="2.6" fill="#FFF8E7" stroke="#0B1240" stroke-width="1.8"/><rect x="14" y="3.5" width="5.5" height="17" rx="2.6" fill="#FFF8E7" stroke="#0B1240" stroke-width="1.8"/></svg>
+  </button>
+
+  <!-- Panel de pausa: opciones y, para reiniciar o salir, una confirmación en el mismo panel.
+       principal.js mete el botón de calidad antes de #z-minis (idioma y privacidad). -->
+  <div id="pausa">
+    <div class="panel" id="z-panel">
+      <h2 class="cinta mia" id="z-titulo" data-txt="pausa.titulo" data-enc>PAUSED</h2>
+      <div class="z-col" id="z-opciones">
+        <button id="z-continuar" class="boton grande respira" type="button"><svg class="ico" viewBox="0 0 24 24"><use href="#i-jugar"/></svg><span data-txt="pausa.continuar">Resume</span></button>
+        <button id="z-reiniciar" class="boton premio" type="button"><svg class="ico" viewBox="0 0 24 24"><use href="#i-repetir"/></svg><span data-txt="pausa.reiniciar">Restart level</span></button>
+        <button id="z-menu" class="boton gris" type="button"><svg class="ico" viewBox="0 0 24 24"><use href="#i-volver"/></svg><span data-txt="pausa.menu">Menu</span></button>
+        <button id="z-sonido" class="boton" type="button" aria-pressed="true">
+          <svg class="ico" viewBox="0 0 24 24">
+            <path d="M3 9v6h4l5 4V5L7 9z" fill="#FFF8E7" stroke="#0B1240" stroke-width="2" stroke-linejoin="round"/>
+            <path class="ondas" d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="#FFF8E7" stroke-width="2.4" stroke-linecap="round"/>
+            <path class="equis" d="M16 9l5 6M21 9l-5 6" fill="none" stroke="#FF2A5A" stroke-width="2.8" stroke-linecap="round"/>
+          </svg><span id="z-sonidot">Sound: on</span>
+        </button>
+        <div class="minis" id="z-minis">
+          <button id="z-idioma" class="boton mini amatista" type="button" aria-label="Language" data-txt-aria="idioma.titulo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mundo"/></svg><span id="z-idiomat">English</span></button>
+          <button id="z-privacidad" class="boton mini acero" type="button"><span data-txt="privacidad">Privacy</span></button>
+        </div>
+      </div>
+      <div class="z-col" id="z-confirma">
+        <b id="z-pregunta"></b>
+        <p id="z-aviso" data-txt="pausa.aviso">You will lose the gold from this run</p>
+        <div class="fila">
+          <button id="z-si" class="boton rojo" type="button" data-txt="si">Yes</button>
+          <button id="z-no" class="boton" type="button" data-txt="no">No</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- «¿Seguir?»: al caer el escuadrón, antes de la derrota (solo si hay anuncio; una vez por intento) -->
+  <div id="seguir">
+    <div class="panel" id="s-panel">
+      <h2 class="cinta mia" id="s-titulo" data-txt="seguir.titulo" data-enc>Continue?</h2>
+      <div class="s-reloj">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="s-fondo" cx="50" cy="50" r="42"/><circle id="s-aro" cx="50" cy="50" r="42"/></svg>
+        <b id="s-cuenta">5</b>
+      </div>
+      <p id="s-info"><span data-txt="seguir.vuelvesA">Come back with</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-tropa"/></svg><span id="s-vuelve">10</span><span data-txt="seguir.vuelvesB"></span></p>
+      <button id="s-si" class="boton grande video respira" type="button" aria-label="Continue ▶" data-txt-aria="seguir.aria"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-video"/></svg><span data-txt="seguir.boton">Continue</span></button>
+      <button id="s-no" type="button" data-txt="seguir.no">No, thanks</button>
+    </div>
+  </div>
+
+  <!-- PORTADA: sin panel, sobre la escena 3D viva (src/portada.js). El centro queda libre. -->
+  <div id="menu" class="pantalla">
+    <div class="pastilla premio p-oro"><b id="m-oro">0</b><svg class="ico" viewBox="0 0 24 24"><use href="#i-moneda"/></svg></div>
+
+    <div class="p-logo">
+      <div class="p-flota">
+        <h1 class="p-titulo" aria-label="Arrow Legion: Archer Defense">
+          <img class="p-img" src="./assets/ui/logo.png" width="1260" height="570" alt="Arrow Legion" draggable="false">
+          <i class="p-est" style="left:5%;top:24%"></i>
+          <i class="p-est" style="left:96%;top:40%;animation-delay:1.3s"></i>
+          <i class="p-est" style="left:70%;top:92%;animation-delay:2.4s;font-size:20px"></i>
+        </h1>
+        <h2 class="p-cinta" data-txt="marca.cinta" data-enc="4">ARCHER ARMY</h2>
+      </div>
+    </div>
+
+    <div class="p-jugar">
+      <i class="p-luz"></i><i class="p-halo"></i>
+      <button id="b-jugar" class="boton jugar" type="button" data-enc="28">
+        <i class="p-brillo"><i></i></i>
+        <span class="p-jt"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-jugar"/></svg><span data-txt="menu.jugar">PLAY</span></span>
+        <span id="m-nivel" class="p-nivel"></span>
+      </button>
+      <i class="p-chispa" style="margin:-10px 0 0 -150px"></i>
+      <i class="p-chispa" style="margin:20px 0 0 138px;animation-delay:.5s"></i>
+      <i class="p-chispa" style="margin:-34px 0 0 -84px;animation-delay:1s"></i>
+      <i class="p-chispa" style="margin:-30px 0 0 96px;animation-delay:1.4s"></i>
+      <i class="p-chispa" style="margin:30px 0 0 -118px;animation-delay:1.8s"></i>
+      <i class="p-chispa" style="margin:-40px 0 0 10px;animation-delay:.25s"></i>
+    </div>
+
+    <div class="p-esquinas">
+      <button id="b-campamento" class="boton premio redondo" type="button" aria-label="Camp" data-txt-aria="menu.campamento"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-tienda"/></svg><span class="p-rot" data-txt="menu.campamento">Camp</span></button>
+      <button id="b-mapa" class="boton amatista redondo" type="button" aria-label="Map" data-txt-aria="menu.mapa"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mapa"/></svg><span class="p-rot" data-txt="menu.mapa">Map</span></button>
+    </div>
+  </div>
+
+  <div id="tienda" class="pantalla">
+    <div class="pastilla premio" id="t-pastilla"><b id="t-oro">0</b><svg class="ico" viewBox="0 0 24 24"><use href="#i-moneda"/></svg></div>
+    <h3 class="cinta oro" data-txt="menu.campamento" data-enc>Camp</h3>
+    <div id="t-lista"></div>
+    <div class="minis" id="t-minis">
+      <button id="t-idioma" class="boton mini amatista" type="button" aria-label="Language" data-txt-aria="idioma.titulo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mundo"/></svg><span id="t-idiomat">English</span></button>
+      <button id="t-privacidad" class="boton mini acero" type="button"><span data-txt="privacidad">Privacy</span></button>
+    </div>
+    <div class="fila">
+      <button id="t-volver" class="boton gris" type="button"><svg class="ico" viewBox="0 0 24 24"><use href="#i-volver"/></svg><span data-txt="volver">Back</span></button>
+      <button id="t-jugar" class="boton" type="button"></button>
+    </div>
+  </div>
+
+  <div id="mapa" class="pantalla">
+    <div class="pastilla premio"><b id="p-oro">0</b><svg class="ico" viewBox="0 0 24 24"><use href="#i-moneda"/></svg></div>
+    <h3 class="cinta mia" data-txt="menu.mapa" data-enc>Map</h3>
+    <div id="p-niveles"></div>
+    <div class="fila">
+      <button id="p-volver" class="boton gris" type="button"><svg class="ico" viewBox="0 0 24 24"><use href="#i-volver"/></svg><span data-txt="volver">Back</span></button>
+    </div>
+  </div>
+
+  <!-- Final. En la victoria, pantallas.js pone al panel la clase granpremio y enciende luces y lluvia. -->
+  <div id="fin" class="pantalla">
+    <div class="panel" id="f-panel">
+      <i class="gp-luces" id="f-luces"></i>
+      <h1 id="f-titulo" class="cinta" data-enc></h1>
+      <div id="f-estrellas">
+        <i class="est"><svg viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5 2 7.5-6.5-4.5L5.5 21l2-7.5L2 9h7z"/></svg></i>
+        <i class="est"><svg viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5 2 7.5-6.5-4.5L5.5 21l2-7.5L2 9h7z"/></svg></i>
+        <i class="est"><svg viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5 2 7.5-6.5-4.5L5.5 21l2-7.5L2 9h7z"/></svg></i>
+      </div>
+      <p id="f-pista"></p>
+      <p id="f-nivel"></p>
+      <div class="f-oro"><svg class="ico" viewBox="0 0 24 24"><use href="#i-moneda"/></svg><b id="f-oro">+0</b></div>
+      <!-- Anuncio con recompensa «Doblar oro ▶»: lo enseña pantallas.js solo si hay anuncio disponible -->
+      <button id="f-x2" class="boton video" type="button" aria-label="Double gold ▶" title="Double gold ▶" data-txt-aria="fin.x2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-video"/></svg>×2<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-moneda"/></svg></button>
+      <p id="f-cerca"></p>
+      <div class="tubo" id="f-tubo"><div id="f-relleno" class="relleno"></div></div>
+      <p id="f-bajas"></p>
+    </div>
+    <button id="f-principal" class="boton grande respira" type="button"></button>
+    <div class="fila">
+      <button id="f-segundo" class="boton" type="button"><svg class="ico" viewBox="0 0 24 24"><use href="#i-repetir"/></svg><span data-txt="fin.repetir">Replay</span></button>
+      <button id="f-campamento" class="boton premio" type="button"><svg class="ico" viewBox="0 0 24 24"><use href="#i-tienda"/></svg><span data-txt="menu.campamento">Camp</span></button>
+    </div>
+    <div class="gp-fondo"><i class="gp-rayos"></i></div>
+    <div class="gp-lluvia" id="f-lluvia"></div>
+  </div>
+
+  <button id="b-sonido" type="button" aria-label="Sound" data-txt-aria="sonido.aria">
+    <svg viewBox="0 0 24 24">
+      <path d="M3 9v6h4l5 4V5L7 9z" fill="#FFF8E7" stroke="#0B1240" stroke-width="2" stroke-linejoin="round"/>
+      <path class="ondas" d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="#FFF8E7" stroke-width="2.4" stroke-linecap="round"/>
+      <path class="equis" d="M16 9l5 6M21 9l-5 6" fill="none" stroke="#FF2A5A" stroke-width="2.8" stroke-linecap="round"/>
+    </svg>
+  </button>
+
+  <!-- Lista de idiomas (la abren los botones de idioma de la pausa y del campamento; la rellena principal.js) -->
+  <div id="idiomas">
+    <div class="panel" id="l-panel">
+      <h2 class="cinta mia" id="l-titulo" data-txt="idioma.titulo" data-enc>Language</h2>
+      <div id="l-lista"></div>
+      <button id="l-volver" class="boton gris" type="button"><svg class="ico" viewBox="0 0 24 24"><use href="#i-volver"/></svg><span data-txt="volver">Back</span></button>
+    </div>
+  </div>
+
+  <div id="carga">
+    <div class="c-marca" id="c-marca">
+      <h1 class="joya-t" data-t="ARROW LEGION">ARROW LEGION</h1>
+      <img id="c-logo" src="./assets/ui/logo.png" width="1260" height="570" alt="Arrow Legion" draggable="false" onload="this.parentNode.classList.add('lista')">
+    </div>
+    <h2 class="p-cinta" data-txt="marca.cinta" data-enc>ARCHER ARMY</h2>
+    <div class="tubo"><div id="c-relleno" class="relleno"></div></div>
+    <p id="c-texto" data-txt="carga.cargando">Loading…</p>
+  </div>
+
+  <div id="cortina"></div>
+  <canvas id="chispas"></canvas>
+  <div id="bloqueo"></div>
+</div>
+<!-- textos.js va primero y solo: no depende de nada, así que pone el idioma (<html lang>, «Cargando…»)
+     sin esperar a que baje three.js. principal.js importa ese mismo módulo. -->
+<script type="module" src="./src/textos.js"></script>
+<script type="module" src="./src/principal.js"></script>
+<script src="./puente/config.js"></script>
+<script src="./puente/anuncios.js"></script>
+<script src="./puente/tienda.js"></script>
+<script src="./puente/ota.js"></script>
+</body>
+</html>

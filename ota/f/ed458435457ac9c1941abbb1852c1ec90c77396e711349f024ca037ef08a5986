@@ -1,0 +1,15 @@
+/* Calibrado por nivel: `dureza` multiplica la curva de poder esperado (vida de hordas, cofres,
+   minijefe y jefe); `oroNivel` multiplica todo el oro del nivel.
+   GENERADO por out/calibrar.mjs con el piloto automático: no lo edites a mano, vuelve a calibrar. */
+export const CALIBRADO = {
+  1: { dureza: 1.43, oroNivel: 0.78 },
+  2: { dureza: 1.65, oroNivel: 0.7 },
+  3: { dureza: 1.4, oroNivel: 0.57 },
+  4: { dureza: 2.16, oroNivel: 0.46 },
+  5: { dureza: 1.55, oroNivel: 0.41 },
+  6: { dureza: 3.56, oroNivel: 0.49 },
+  7: { dureza: 2.19, oroNivel: 0.45 },
+  8: { dureza: 1.71, oroNivel: 0.53 },
+  9: { dureza: 0.78, oroNivel: 0.52 },
+  10: { dureza: 1.47, oroNivel: 0.51 },
+};

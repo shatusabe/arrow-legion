@@ -1,0 +1,190 @@
+/* Puente de anuncios de la app nativa (AdMob, anuncios CON RECOMPENSA). Capa de la app, no del juego.
+   Publica window.__anuncios = { disponible(tipo), ver(tipo) → Promise<boolean> }, que es lo que el juego usa
+   para «×2 oro» (tipo 'oro_x2') y «Seguir» (tipo 'seguir'). Si no hay anuncio cargado, disponible() da false y el
+   juego no enseña el botón. En la web (sin Capacitor) no hace nada.
+
+   Consentimiento (RGPD): antes de pedir anuncios, el formulario de Google (UMP) si hace falta; sin permiso de
+   anuncios personalizados se piden igual, no personalizados.
+
+   IDs: app «Arrow Legion» en AdMob (cuenta de Social DanZ, editor pub-4834422922723272; Id de app
+   ca-app-pub-4834422922723272~9152181145 en AndroidManifest.xml). Con `node preparar.mjs --prueba` (el APK de pruebas)
+   se usan los bloques de prueba de Google: nunca dan dinero, pero así nadie pulsa anuncios reales propios, que
+   AdMob castiga. El .aab de la tienda se prepara sin --prueba. */
+(function () {
+  'use strict';
+  var PRUEBA = !!window.__ANUNCIOS_PRUEBA;                     /* lo pone puente/config.js (preparar.mjs) */
+  var PRUEBA_ID = 'ca-app-pub-3940256099942544/5224354917';     /* bloque con recompensa de prueba de Google */
+  var BLOQUES = {                                               /* uno por sitio, para ver en AdMob cuál rinde */
+    oro_x2: 'ca-app-pub-4834422922723272/8193809349',
+    seguir: 'ca-app-pub-4834422922723272/1269308348',
+  };
+  var REINTENTO_MS = [5000, 15000, 30000, 60000];
+
+  var cap = window.Capacitor;
+  if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
+  var AdMob = (cap.registerPlugin && cap.registerPlugin('AdMob')) || (cap.Plugins && cap.Plugins.AdMob);
+  if (!AdMob) return;
+
+  var listo = false, cargando = {}, cargado = {}, fallos = {}, enCurso = null;
+  function idDe(tipo) { return PRUEBA ? PRUEBA_ID : (BLOQUES[tipo] || BLOQUES.oro_x2); }
+  function log(m) { console.log('[anuncios] ' + m); }
+
+  function cargar(tipo) {
+    if (!listo || cargando.oro_x2 || cargando.seguir || cargado.oro_x2 || cargado.seguir) return;
+    cargando[tipo] = true;
+    AdMob.prepareRewardVideoAd({ adId: idDe(tipo), isTesting: PRUEBA, immersiveMode: true }).then(function () {
+      cargando[tipo] = false; cargado[tipo] = true; fallos[tipo] = 0;
+      log('cargado ' + tipo);
+    }, function (err) {
+      cargando[tipo] = false; cargado[tipo] = false;
+      var n = fallos[tipo] = (fallos[tipo] || 0) + 1;
+      var espera = REINTENTO_MS[Math.min(n - 1, REINTENTO_MS.length - 1)];
+      log('no se pudo cargar ' + tipo + ' (' + (err && err.message) + '); reintento en ' + espera / 1000 + ' s');
+      setTimeout(function () { cargar(tipo); }, espera);
+    });
+  }
+
+  /* El plugin guarda UN anuncio con recompensa cargado a la vez: durante la partida se deja listo el de
+     «Seguir» (se ofrece al caer) y fuera de ella el de «×2 oro» (pantallas de final). Si al pedirlo está el otro,
+     se enseña igual: solo cambia en qué bloque cuenta en los informes. */
+  function precargar() {
+    var j = window.__juego;
+    cargar(j && j.fase === 'jugando' ? 'seguir' : 'oro_x2');
+  }
+
+  /* ---------- Privacidad ----------
+     Google Play exige que la política de privacidad se pueda abrir DESDE DENTRO de la app (no basta la ficha), y UMP
+     exige en la UE un sitio donde cambiar el consentimiento. El juego enseña su botón «Privacidad» (pausa y
+     campamento) cuando privacidadRequerida() da true y llama a privacidad(): aquí se abre un panel con la política
+     y, si Google lo pide en ese país, las opciones de anuncios. El juego queda en pausa hasta que se cierra. */
+  var POLITICA = 'https://shatusabe.github.io/arrow-legion/privacy.html';
+  var privacidadPedida = false;   /* UMP: en la UE hay que dar un botón para cambiar el consentimiento */
+  var TXT = {
+    es: ['Privacidad', 'Tu progreso se guarda solo en este dispositivo. Los anuncios con recompensa los sirve Google AdMob y solo se ven si tú los pides.', 'Política de privacidad', 'Opciones de anuncios', 'Cerrar'],
+    en: ['Privacy', 'Your progress is saved on this device only. Rewarded ads are served by Google AdMob and only play when you ask for them.', 'Privacy policy', 'Ad choices', 'Close'],
+    pt: ['Privacidade', 'Seu progresso fica salvo só neste aparelho. Os anúncios com recompensa são do Google AdMob e só aparecem se você pedir.', 'Política de privacidade', 'Opções de anúncios', 'Fechar'],
+    fr: ['Confidentialité', 'Ta progression est enregistrée uniquement sur cet appareil. Les pubs avec récompense sont diffusées par Google AdMob et seulement si tu le demandes.', 'Politique de confidentialité', 'Choix publicitaires', 'Fermer'],
+    de: ['Datenschutz', 'Dein Fortschritt wird nur auf diesem Gerät gespeichert. Belohnungsvideos liefert Google AdMob, und sie laufen nur, wenn du sie anforderst.', 'Datenschutzerklärung', 'Werbeeinstellungen', 'Schließen'],
+    it: ['Privacy', 'I tuoi progressi restano solo su questo dispositivo. Gli annunci con premio sono forniti da Google AdMob e partono solo se li chiedi tu.', 'Informativa sulla privacy', 'Scelte pubblicitarie', 'Chiudi'],
+    tr: ['Gizlilik', 'İlerlemen yalnızca bu cihazda saklanır. Ödüllü reklamları Google AdMob sunar ve yalnızca sen istersen oynatılır.', 'Gizlilik politikası', 'Reklam seçenekleri', 'Kapat'],
+    pl: ['Prywatność', 'Twoje postępy są zapisywane tylko na tym urządzeniu. Reklamy z nagrodą dostarcza Google AdMob i wyświetlają się tylko na twoje życzenie.', 'Polityka prywatności', 'Ustawienia reklam', 'Zamknij'],
+  };
+  function textos() {
+    var l = String(document.documentElement.lang || navigator.language || 'en').toLowerCase().split(/[-_]/)[0];
+    return TXT[l] || TXT.en;
+  }
+  function abrirEnlace(url) {
+    /* Capacitor manda al navegador del sistema cualquier dirección que no sea la de la app */
+    try { window.open(url, '_blank'); } catch (e) { location.href = url; }
+  }
+  var panelAbierto = null;
+  function panelPrivacidad() {
+    if (panelAbierto) return panelAbierto;
+    panelAbierto = new Promise(function (resolver) {
+      var t = textos();
+      var fondo = document.createElement('div');
+      fondo.setAttribute('role', 'dialog');
+      fondo.setAttribute('aria-modal', 'true');
+      fondo.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;' +
+        'background:rgba(4,8,24,.78);font-family:system-ui,-apple-system,Roboto,sans-serif;padding:6vw;box-sizing:border-box';
+      var caja = document.createElement('div');
+      caja.style.cssText = 'width:100%;max-width:420px;background:linear-gradient(#16224f,#0b1430);border:3px solid #e8b64a;' +
+        'border-radius:18px;padding:22px 20px 18px;color:#f4f1e6;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.6)';
+      var h = document.createElement('div');
+      h.textContent = t[0];
+      h.style.cssText = 'font-size:24px;font-weight:800;color:#ffd76a;margin-bottom:10px';
+      var p = document.createElement('div');
+      p.textContent = t[1];
+      p.style.cssText = 'font-size:15px;line-height:1.4;opacity:.92;margin-bottom:16px';
+      caja.appendChild(h); caja.appendChild(p);
+      function boton(texto, principal, accion) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = texto;
+        b.style.cssText = 'display:block;width:100%;margin:8px 0 0;padding:13px 10px;border-radius:12px;font-size:17px;font-weight:700;' +
+          'border:2px solid ' + (principal ? '#ffd76a' : '#5d6aa0') + ';background:' + (principal ? '#e8b64a' : '#1d2a5c') + ';' +
+          'color:' + (principal ? '#2a1a00' : '#f4f1e6') + ';cursor:pointer';
+        b.addEventListener('click', function (ev) { ev.stopPropagation(); accion(); });
+        caja.appendChild(b);
+        return b;
+      }
+      function cerrar() {
+        if (fondo.parentNode) fondo.parentNode.removeChild(fondo);
+        panelAbierto = null;
+        resolver(true);
+      }
+      boton(t[2], true, function () { abrirEnlace(POLITICA); });
+      if (privacidadPedida) {
+        boton(t[3], false, function () {
+          AdMob.showPrivacyOptionsForm().catch(function (err) { log('opciones de privacidad: ' + (err && err.message)); });
+        });
+      }
+      boton(t[4], false, cerrar);
+      fondo.addEventListener('click', function (ev) { if (ev.target === fondo) cerrar(); });
+      ['pointerdown', 'touchstart', 'mousedown', 'keydown'].forEach(function (n) {
+        fondo.addEventListener(n, function (ev) { ev.stopPropagation(); });
+      });
+      fondo.appendChild(caja);
+      document.body.appendChild(fondo);
+    });
+    return panelAbierto;
+  }
+
+  window.__anuncios = {
+    /* true = el juego enseña el botón «Privacidad»: siempre en la app, porque la política tiene que estar dentro */
+    privacidadRequerida: function () { return true; },
+    privacidad: function () { return panelPrivacidad(); },
+    disponible: function (tipo) {
+      if (!listo || enCurso) return false;
+      if (cargado.oro_x2 || cargado.seguir) return true;
+      cargar(tipo);
+      return false;
+    },
+    ver: function (tipo) {
+      if (!listo || enCurso || !(cargado.oro_x2 || cargado.seguir)) return Promise.resolve(false);
+      enCurso = tipo;
+      cargado.oro_x2 = cargado.seguir = false;   /* el anuncio cargado se gasta al enseñarlo */
+      return new Promise(function (resolver) {
+        var ganado = false, hechos = [];
+        var acabado = false;
+        function fin(ok) {
+          if (acabado) return;
+          acabado = true;
+          /* addListener da un manejador o una promesa de él, según la versión de Capacitor */
+          hechos.forEach(function (h) {
+            Promise.resolve(h).then(function (x) { if (x && x.remove) x.remove(); }, function () {});
+          });
+          enCurso = null;
+          log('fin de ' + tipo + ': ' + (ok ? 'recompensa' : 'sin recompensa'));
+          setTimeout(precargar, 500);
+          resolver(ok);
+        }
+        hechos.push(AdMob.addListener('onRewardedVideoAdReward', function () { ganado = true; }));
+        hechos.push(AdMob.addListener('onRewardedVideoAdDismissed', function () { fin(ganado); }));
+        hechos.push(AdMob.addListener('onRewardedVideoAdFailedToShow', function () { fin(false); }));
+        AdMob.showRewardVideoAd().catch(function (err) { log('no se pudo enseñar: ' + (err && err.message)); fin(false); });
+      });
+    },
+  };
+
+  function arrancar() {
+    /* maxAdContentRating PG: el juego es PEGI 3 / ESRB E y Play exige anuncios adecuados al público de la app
+       (nada de apuestas, citas ni contenido adulto, aunque el público declarado sea de 13 años en adelante). */
+    AdMob.initialize({ initializeForTesting: PRUEBA, maxAdContentRating: 'ParentalGuidance' }).then(function () {
+      return AdMob.requestConsentInfo().then(function (info) {
+        privacidadPedida = !!(info && info.privacyOptionsRequirementStatus === 'REQUIRED');
+        if (info && info.isConsentFormAvailable && info.status === 'REQUIRED') {
+          return AdMob.showConsentForm().then(function (despues) {
+            if (despues && despues.privacyOptionsRequirementStatus) privacidadPedida = despues.privacyOptionsRequirementStatus === 'REQUIRED';
+          });
+        }
+      }).catch(function (err) { log('consentimiento: ' + (err && err.message)); });
+    }).then(function () {
+      listo = true;
+      log('listo');
+      precargar();
+    }, function (err) { log('no arrancó AdMob: ' + (err && err.message)); });
+  }
+  /* Deja respirar a la carga del juego antes de pedir nada a la red. */
+  setTimeout(arrancar, 3000);
+})();

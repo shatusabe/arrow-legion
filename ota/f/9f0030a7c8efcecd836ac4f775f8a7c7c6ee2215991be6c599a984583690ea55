@@ -1,0 +1,68 @@
+/* Novedades de cada nivel: datos, no código. Sin three.js ni DOM (lo leen el generador, la simulación,
+   el piloto y la vista). REGLAS = qué hace cada novedad y cómo se anuncia; VIVAS = qué reglas
+   especiales están activas en cada nivel (como mucho tres; barril y élite van por `patrones`).
+   Colores: ámbar = premio, rojo = malo, gris = «no le haces nada». picto = dibujo SVG del cartel. */
+const T = 'fill="#FFF8E7" stroke="#0B1240" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"';
+const RAYA = d => `<path d="${d}" fill="none" stroke="#0B1240" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#FFF8E7" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+const CALAVERA = '<use href="#i-calavera"/>';
+
+export const REGLAS = {
+  barril: { cartel: '¡REVIENTA!', color: '#E8123C', picto: `<circle cx="11" cy="14.5" r="7.5" ${T}/>` + RAYA('M15.5 8.5l4-5') },
+  elite:  { cartel: null, color: '#E8123C', picto: CALAVERA },
+  /* Puerta ×2: dobla los arqueros, como mucho +tope. prob = veces que sustituye a una hilera. */
+  x2:     { cartel: '¡×2!', color: '#FFB000', picto: '<use href="#i-estrella"/>', tope: 60, prob: 0.22, minimo: 6 },
+  /* Pasada la z indicada la horda acelera (factor sobre su velocidad de bajada). vida = ajuste del generador. */
+  corren: { cartel: '¡CORREN!', color: '#E8123C', picto: `<path d="M3 5l8 7-8 7zM13 5l8 7-8 7z" ${T}/>`, especie: 'Spider', factor: 2.2, z: -22, vida: 0.6 },
+  /* Sin perforación la flecha rebota (dano). arcoMin = arco que da el cofre del escaparate. */
+  coraza: { cartel: '¡CORAZA!', color: '#7C88B0', picto: `<path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z" ${T}/>`, especie: 'TurtleShell', dano: 0.25, vida: 0.45, arcoMin: 2 },
+  /* Puertas rojas −N junto a las buenas. frac = N respecto a la tropa; ref = parte que «pisa» el escuadrón de referencia. */
+  menos:  { cartel: '¡CUIDADO!', color: '#E8123C', picto: CALAVERA, prob: 0.45, frac: 0.08, ref: 0.15, escaparate: [5, -3, 2] },
+  /* La horda pasa al carril vecino y vuelve. aviso = antelación de la sombra que marca el destino. */
+  zigzag: { cartel: '¡ZIGZAG!', color: '#8C5BFF', picto: RAYA('M3 18l5-12 4 12 4-12 5 12'), especie: 'Bat', espera: 1.2, quieto: 2.3, cambio: 0.5, aviso: 1.3, vida: 0.85 },
+  /* Slime gordo: etapa 2 (grande) → 2 medianos (etapa 1) → 6 pequeños cada uno (etapa 0).
+     vida[e] = parte de la vida de la familia que lleva UNA unidad de la etapa e; resto[e] = la que le queda por soltar. */
+  parte:  { cartel: '¡SE PARTE!', color: '#12B866', picto: `<circle cx="7.5" cy="13" r="5.2" ${T}/><circle cx="17.2" cy="13" r="4.4" ${T}/>`, especie: 'Slime',
+            hijos: [0, 6, 2], vida: [0.4 / 12, 0.15, 0.3], resto: [0, 0.2, 0.7], talla: [1, 1.7, 2.6] },
+  /* Jefe final: en cada corte de vida ruge, vuelve al portal (z = retiro) y entran dos medias hordas. */
+  fases:  { cartel: '¡RUGE!', color: '#E8123C', picto: CALAVERA, cortes: [0.66, 0.33], retiro: -38, vel: 14, oleada: 0.45, cada: 5 },
+};
+
+/* El nivel 9 ya no lleva puertas ×2: una sola puerta doblaba el escuadrón (hasta +60 de golpe), y cogerla
+   o no cerca del primer cofre de arco decidía la partida entera (o 700 arqueros o ninguno). Sus novedades
+   son los slimes que se parten, las puertas rojas y los dos capitanes; la ×2 vuelve en el nivel 10. */
+export const VIVAS = {
+  4: ['x2'], 5: ['x2', 'corren'], 6: ['x2', 'coraza'], 7: ['x2', 'menos'],
+  8: ['menos', 'zigzag', 'corren'], 9: ['menos', 'parte'], 10: ['x2', 'zigzag', 'fases'],
+};
+
+export const NOMBRES_ELITE = {
+  ChestMonster: 'Cofre Mordedor', Beholder: 'Ojo Tirano', Cactus: 'Cactus', Salamander: 'Salamandra',
+  Skeleton: 'Esqueleto', Specter: 'Espectro', EvilMage: 'Mago Oscuro', StingRay: 'Mantarraya',
+};
+
+export function viva(nivel, clave) { return (VIVAS[nivel.id] || []).includes(clave); }
+
+/* Regla de horda que lleva esa especie en ese nivel ('corren' | 'coraza' | 'zigzag') o null. */
+export function reglaEspecie(nivel, especie) {
+  for (const clave of VIVAS[nivel.id] || []) {
+    if (clave !== 'parte' && REGLAS[clave].especie === especie) return clave;
+  }
+  return null;
+}
+
+/* Zigzag: fracción (0 = su carril, 1 = el vecino) según la edad de la horda en segundos. */
+const suave = u => u * u * (3 - 2 * u);
+export function zigzag(edad) {
+  const Z = REGLAS.zigzag;
+  if (!(edad > 0)) return 0;
+  const u = edad % (2 * (Z.quieto + Z.cambio));
+  if (u < Z.quieto) return 0;
+  if (u < Z.quieto + Z.cambio) return suave((u - Z.quieto) / Z.cambio);
+  if (u < 2 * Z.quieto + Z.cambio) return 1;
+  return 1 - suave((u - 2 * Z.quieto - Z.cambio) / Z.cambio);
+}
+/* Carril (0 | 1) en el que estará dentro de `aviso` segundos: donde se pinta la sombra de aviso. */
+export function zigzagDestino(edad) {
+  const Z = REGLAS.zigzag;
+  return zigzag(edad + Z.aviso + Z.cambio / 2) > 0.5 ? 1 : 0;
+}

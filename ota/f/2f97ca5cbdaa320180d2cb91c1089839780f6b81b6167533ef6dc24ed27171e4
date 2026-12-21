@@ -1,0 +1,48 @@
+/* Partida guardada en localStorage: oro acumulado, niveles abiertos y superados, tutorial visto y
+   mejoras permanentes del campamento. Los guardados de la versión de 5 niveles valen tal cual. */
+import { BASE, NIVELES } from './niveles.js';
+import { ARCOS } from './arcos.js';
+import { limitar } from './config.js';
+
+const CLAVE = 'alvicio-ultima-defensa';
+const NUM_NIVELES = NIVELES.length;
+
+function porDefecto() {
+  return { oro: 0, nivelMax: 1, superado: 0, tutorial: false, mejoras: { tropas: 0, dano: 0, cadencia: 0, oro: 0, arco: 0 } };
+}
+
+export function leer() {
+  const d = porDefecto();
+  try {
+    const crudo = JSON.parse(localStorage.getItem(CLAVE) || 'null');
+    if (crudo && typeof crudo === 'object') {
+      if (Number.isFinite(crudo.oro)) d.oro = Math.max(0, crudo.oro);
+      if (Number.isFinite(crudo.nivelMax)) d.nivelMax = limitar(Math.floor(crudo.nivelMax), 1, NUM_NIVELES);
+      if (Number.isFinite(crudo.superado)) d.superado = limitar(Math.floor(crudo.superado), 0, NUM_NIVELES);
+      else d.superado = Math.max(0, d.nivelMax - 1); /* guardados de la primera versión */
+      /* quien ya había superado el antiguo último nivel (5) tiene abierto el siguiente */
+      d.nivelMax = Math.max(d.nivelMax, Math.min(NUM_NIVELES, d.superado + 1));
+      d.tutorial = crudo.tutorial === true;
+      if (crudo.mejoras && typeof crudo.mejoras === 'object') {
+        for (const k in d.mejoras) if (Number.isFinite(crudo.mejoras[k])) d.mejoras[k] = Math.max(0, crudo.mejoras[k]);
+      }
+    }
+  } catch (e) { /* sin almacenamiento: se juega igual */ }
+  return d;
+}
+
+export function escribir(d) {
+  try { localStorage.setItem(CLAVE, JSON.stringify(d)); } catch (e) { /* nada */ }
+}
+
+/* Escuadrón con el que se empieza una partida según las mejoras compradas. */
+export function inicialDesde(d) {
+  const m = d.mejoras;
+  return {
+    tropas: BASE.tropas + Math.max(0, Math.floor(m.tropas)),
+    dano: BASE.dano * (1 + 0.15 * m.dano),
+    cadencia: BASE.cadencia * (1 + 0.1 * m.cadencia),
+    arco: limitar(Math.floor(m.arco), 0, ARCOS.length - 1),
+    oroMult: 1 + 0.2 * m.oro,
+  };
+}

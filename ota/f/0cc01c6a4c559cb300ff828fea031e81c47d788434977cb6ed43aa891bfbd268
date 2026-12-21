@@ -1,0 +1,33 @@
+/* Rangos del escuadrón: una forma de agrupar y dibujar los arqueros equivalentes (e.tropas).
+   Sin three.js ni DOM: lo usan la simulación (solo para etiquetar flechas), la vista y el campamento.
+   La cuenta de daño no pasa por aquí: 1 campeón dispara exactamente lo mismo que 50 reclutas. */
+export const RANGOS = [
+  { id: 'recluta',  nombre: 'Recluta',  uno: 'recluta',  plural: 'reclutas',  vale: 1,   color: '#14BFC0' },
+  { id: 'veterano', nombre: 'Veterano', uno: 'veterano', plural: 'veteranos', vale: 10,  color: '#7FF3F0' },
+  { id: 'campeon',  nombre: 'Campeón',  uno: 'campeón',  plural: 'campeones', vale: 50,  color: '#FFB000' },
+  { id: 'leyenda',  nombre: 'Leyenda',  uno: 'leyenda',  plural: 'leyendas',  vale: 250, color: '#FFF8E7' },
+];
+
+/* Cada cuántos segundos una de las flechas del escuadrón sale como «tiro de campeón» (solo si hay héroes). */
+export const CADA_ESPECIAL = 2.6;
+
+/* Reparto de `tropas` arqueros en rangos, del más alto al más bajo: [reclutas, veteranos, campeones, leyendas]. */
+export function rangosDe(tropas, out = [0, 0, 0, 0]) {
+  let t = Math.max(0, Math.floor(tropas));
+  for (let r = RANGOS.length - 1; r >= 0; r--) {
+    out[r] = Math.floor(t / RANGOS[r].vale);
+    t -= out[r] * RANGOS[r].vale;
+  }
+  return out;
+}
+
+/* «1 campeón, 2 veteranos y 3 reclutas». */
+export function textoRangos(tropas) {
+  const c = rangosDe(tropas), partes = [];
+  for (let r = RANGOS.length - 1; r >= 0; r--) {
+    if (c[r] > 0) partes.push(c[r] + ' ' + (c[r] === 1 ? RANGOS[r].uno : RANGOS[r].plural));
+  }
+  if (!partes.length) return 'nadie';
+  if (partes.length === 1) return partes[0];
+  return partes.slice(0, -1).join(', ') + ' y ' + partes[partes.length - 1];
+}

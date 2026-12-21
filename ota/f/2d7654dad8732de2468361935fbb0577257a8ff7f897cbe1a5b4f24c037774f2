@@ -1,0 +1,249 @@
+/* Acabado «Joyero» (redondeado): joyas pulidas, nada de facetas.
+   - crearEntorno(): UN envMap PMREM pequeño hecho por código (una «sala de luces») que comparte todo el juego.
+   - joyas: fábrica y registro de materiales con dos calidades. «alta» usa MeshPhysical (clearcoat e
+     iridiscencia) en las seis piezas clave (oro, cofre, moneda, zafiro, rubí, gema); «ligera» usa
+     MeshStandard con el mismo envMap. Cambiar de calidad reasigna el material a las mallas registradas.
+   - Geometrías redondeadas (caja de cantos redondos, cabujón, cono de punta roma).
+   - Destellos en estrella instanciados (1 llamada) y texturas del destello y del brillo que pasa. */
+import * as THREE from 'three';
+
+const CLAVE = 'alvicio-ultima-defensa-calidad';
+
+export function leerCalidad() {
+  try {
+    const v = localStorage.getItem(CLAVE);
+    return v === 'alta' || v === 'ligera' ? v : null;
+  } catch (e) { return null; }
+}
+export function guardarCalidad(c) {
+  try { localStorage.setItem(CLAVE, c === 'ligera' ? 'ligera' : 'alta'); } catch (e) { /* nada */ }
+}
+/* Tope del pixelRatio según la calidad (nunca más de 2). */
+export function topePixeles(calidad) { return calidad === 'ligera' ? 1.5 : 2; }
+
+/* ---------- Entorno de reflejos (PMREM) ---------- */
+export function crearEntorno(renderer) {
+  const s = new THREE.Scene();
+  s.add(new THREE.Mesh(new THREE.BoxGeometry(40, 40, 40), new THREE.MeshBasicMaterial({ color: 0x7078B0, side: THREE.BackSide })));
+  const luz = (color, f, w, h, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(f), side: THREE.DoubleSide }));
+    m.position.set(x, y, z);
+    m.lookAt(0, 0, 0);
+    s.add(m);
+  };
+  luz(0xFFFFFF, 2.5, 10, 10, 0.5, 14, 0.5);
+  luz(0x8FD8FF, 6, 1.2, 16, -14, 3, -4);
+  luz(0xFF8FE0, 5, 1.2, 16, 14, 3, 4);
+  luz(0xFFFFFF, 7, 16, 1, 0, 4, 14);
+  luz(0xFFE9A8, 5, 14, 1, 0, -2, -14);
+  for (let i = 0; i < 18; i++) {
+    const a = i * 2.4;
+    luz(i % 3 ? 0xFFFFFF : 0x9FE8FF, 14, 1, 1, Math.cos(a) * 13, -6 + (i * 5.3) % 14, Math.sin(a) * 13);
+  }
+  const pm = new THREE.PMREMGenerator(renderer);
+  const tex = pm.fromScene(s, 0.03).texture;
+  pm.dispose();
+  s.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+  return tex;
+}
+
+/* Remate de shader común: saturación, luz interior, canto de luz y un arcoíris suave por fresnel. */
+function joya(m, { canto = 0xffffff, fuerza = 0, pot = 3, sat = 1, sub = 0, arco = 0 } = {}) {
+  const uCanto = { value: new THREE.Color(canto).multiplyScalar(fuerza) };
+  const uJoya = { value: new THREE.Vector4(sat, sub, arco, pot) };
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uCanto = uCanto;
+    sh.uniforms.uJoya = uJoya;
+    sh.fragmentShader = 'uniform vec3 uCanto;\nuniform vec4 uJoya;\n' + sh.fragmentShader.replace('#include <opaque_fragment>',
+      'float bCanto = 1.0 - clamp( dot( normalize( vViewPosition ), normal ), 0.0, 1.0 );\n'
+      + '\toutgoingLight = max( mix( vec3( dot( outgoingLight, vec3( 0.299, 0.587, 0.114 ) ) ), outgoingLight, uJoya.x ), vec3( 0.0 ) );\n'
+      + '\toutgoingLight += diffuseColor.rgb * uJoya.y;\n'
+      + '\toutgoingLight += uCanto * pow( bCanto, uJoya.w );\n'
+      + '\toutgoingLight += ( 0.5 + 0.5 * cos( 6.2831 * ( bCanto * 1.6 + vec3( 0.0, 0.33, 0.67 ) ) ) ) * ( uJoya.z * bCanto * bCanto );\n'
+      + '\t#include <opaque_fragment>');
+  };
+  m.customProgramCacheKey = () => 'joyero-joya';
+  return m;
+}
+
+const S = p => new THREE.MeshStandardMaterial(p);
+const F = p => new THREE.MeshPhysicalMaterial(p);
+const OPC_GEMA = { fuerza: 0.35, pot: 2.5, sub: 0.2, arco: 0.28, sat: 1.2 };
+
+function oro(alta, extra) {
+  return alta
+    ? F(Object.assign({ color: 0xffffff, metalness: 1, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.25 }, extra))
+    : S(Object.assign({ color: 0xffffff, metalness: 1, roughness: 0.22, envMapIntensity: 1.3 }, extra));
+}
+function gema(alta, extra) {
+  return joya(alta
+    ? F(Object.assign({ color: 0xffffff, roughness: 0.05, metalness: 0, ior: 2.2, clearcoat: 1, clearcoatRoughness: 0,
+      iridescence: 1, iridescenceIOR: 1.8, iridescenceThicknessRange: [200, 520], envMapIntensity: 1.6 }, extra))
+    : S(Object.assign({ color: 0xffffff, roughness: 0.07, metalness: 0.45, envMapIntensity: 2.0 }, extra)), OPC_GEMA);
+}
+
+const FABRICA = {
+  /* las seis piezas clave: cambian con la calidad */
+  oro: alta => oro(alta, { vertexColors: true }),                    /* marcos de puerta, raíles y portales */
+  cofre: alta => oro(alta, { vertexColors: true }),
+  moneda: alta => oro(alta, { color: 0xFFC53A }),
+  zafiro: alta => gema(alta, {}),                                    /* placas +N (color por instancia) */
+  rubi: alta => gema(alta, { color: 0xE8123C }),
+  gema: alta => gema(alta, { vertexColors: true }),                  /* gemas del diorama */
+  /* el resto es igual en las dos calidades */
+  esmalte: () => joya(S({ vertexColors: true, roughness: 0.32, metalness: 0, envMapIntensity: 0.7 }), { fuerza: 0.18, sat: 1.15, sub: 0.04, arco: 0.06 }),
+  barril: () => S({ vertexColors: true, roughness: 0.18, metalness: 0.3, envMapIntensity: 1.2 }),
+  chip: () => S({ color: 0xffffff, roughness: 0.15, metalness: 0.25, envMapIntensity: 1.4 }),
+  calzada: () => S({ color: 0xffffff, roughness: 0.1, metalness: 0.1, envMapIntensity: 1.0 }),
+};
+const DOBLES = { oro: 1, cofre: 1, moneda: 1, zafiro: 1, rubi: 1, gema: 1 };
+
+export const joyas = {
+  calidad: leerCalidad() || 'alta',
+  _mats: new Map(),
+  _usos: [],
+  mat(clave) {
+    const alta = this.calidad === 'alta';
+    const k = DOBLES[clave] ? clave + (alta ? '|alta' : '|ligera') : clave;
+    let m = this._mats.get(k);
+    if (!m) {
+      m = (FABRICA[clave] || FABRICA.esmalte)(alta);
+      this._mats.set(k, m);
+    }
+    return m;
+  },
+  /* Pone a la malla el material de esa clave y la apunta para cambiárselo si cambia la calidad. */
+  vestir(malla, clave) {
+    malla.material = this.mat(clave);
+    this._usos.push({ malla, clave });
+    return malla;
+  },
+  soltar(malla) { this._usos = this._usos.filter(u => u.malla !== malla); },
+  poner(calidad) {
+    calidad = calidad === 'ligera' ? 'ligera' : 'alta';
+    if (calidad === this.calidad) return;
+    this.calidad = calidad;
+    for (const u of this._usos) {
+      const antes = u.malla.material, m = this.mat(u.clave);
+      if (antes && antes.map && !m.map) { m.map = antes.map; m.needsUpdate = true; }
+      u.malla.material = m;
+    }
+  },
+};
+
+/* ---------- Geometrías redondeadas ---------- */
+
+/* Caja con cantos y esquinas redondos (bisel gordo y sombreado suave). 108 triángulos. */
+export function geoCajaRedonda(w, h, d, r) {
+  r = Math.max(0.001, Math.min(r, w / 2, h / 2, d / 2));
+  const g = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3);
+  const P = g.attributes.position, N = g.attributes.normal, n = new THREE.Vector3();
+  const bx = w / 2 - r, by = h / 2 - r, bz = d / 2 - r, m = 1 / 6;
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    const sx = Math.sign(x), sy = Math.sign(y), sz = Math.sign(z);
+    n.set(x - sx * m, y - sy * m, z - sz * m);
+    if (Math.abs(n.x) < 1e-6) n.x = 0;
+    if (Math.abs(n.y) < 1e-6) n.y = 0;
+    if (Math.abs(n.z) < 1e-6) n.z = 0;
+    n.normalize();
+    P.setXYZ(i, bx * sx + n.x * r, by * sy + n.y * r, bz * sz + n.z * r);
+    N.setXYZ(i, n.x, n.y, n.z);
+  }
+  return g;
+}
+
+/* Cabujón: media esfera achatada, con la base en y = 0 y la cúpula hacia +y. */
+export function geoCabujon(r, achatado = 0.6, seg = 10, an = 4) {
+  return new THREE.SphereGeometry(r, seg, an, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, achatado, 1);
+}
+
+/* Cono de punta roma y perfil abombado, centrado en el origen (de −h/2 a h/2), abierto por abajo. */
+export function geoConoRedondo(r, h, seg = 8) {
+  const p = [
+    new THREE.Vector2(r, 0), new THREE.Vector2(r * 0.74, h * 0.36), new THREE.Vector2(r * 0.4, h * 0.72),
+    new THREE.Vector2(r * 0.12, h * 0.95), new THREE.Vector2(0, h),
+  ];
+  return new THREE.LatheGeometry(p, seg).translate(0, -h / 2, 0);
+}
+
+/* ---------- Texturas de brillo ---------- */
+function lienzo(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return [c, c.getContext('2d')];
+}
+
+/* Destello en estrella de cuatro puntas. */
+export function texDestello() {
+  const [c, g] = lienzo(64, 64);
+  g.globalCompositeOperation = 'lighter';
+  let gr = g.createRadialGradient(32, 32, 0, 32, 32, 14);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.4, 'rgba(255,255,255,0.45)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  for (const a of [0, Math.PI / 2]) {
+    g.save();
+    g.translate(32, 32); g.rotate(a); g.scale(1, 0.07);
+    gr = g.createRadialGradient(0, 0, 0, 0, 0, 31);
+    gr.addColorStop(0, 'rgba(255,255,255,1)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.beginPath(); g.arc(0, 0, 31, 0, Math.PI * 2); g.fill();
+    g.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/* Banda de luz inclinada que se desplaza por UV (el «brillo que pasa»). */
+export function texBarrido() {
+  const [c, g] = lienzo(128, 32);
+  g.setTransform(1, 0, -0.7, 1, 22, 0);
+  const gr = g.createLinearGradient(40, 0, 88, 0);
+  gr.addColorStop(0, 'rgba(255,255,255,0)');
+  gr.addColorStop(0.5, 'rgba(255,255,255,0.8)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(40, 0, 48, 32);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/* ---------- Destellos: cuadros aditivos instanciados que miran a la cámara (1 llamada) ---------- */
+const EJE_Z = new THREE.Vector3(0, 0, 1);
+export class Destellos {
+  constructor(max, tex, padre) {
+    this.max = max;
+    this.geo = new THREE.PlaneGeometry(1, 1);
+    this.mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    this.malla = new THREE.InstancedMesh(this.geo, this.mat, max);
+    this.malla.frustumCulled = false;
+    this.malla.renderOrder = 10;
+    this.malla.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const blanco = new THREE.Color(1, 1, 1);
+    for (let i = 0; i < max; i++) this.malla.setColorAt(i, blanco);
+    this.malla.count = 0;
+    padre.add(this.malla);
+    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._g = new THREE.Quaternion();
+    this._p = new THREE.Vector3(); this._s = new THREE.Vector3();
+    this._qc = new THREE.Quaternion();
+  }
+  empezar(camara) { this.malla.count = 0; this._qc.copy(camara.quaternion); }
+  poner(x, y, z, tam, giro, color) {
+    if (this.malla.count >= this.max || !(tam > 0.01)) return;
+    this._q.copy(this._qc).multiply(this._g.setFromAxisAngle(EJE_Z, giro));
+    this._m.compose(this._p.set(x, y, z), this._q, this._s.set(tam, tam, 1));
+    const i = this.malla.count++;
+    this.malla.setMatrixAt(i, this._m);
+    this.malla.setColorAt(i, color);
+  }
+  acabar() {
+    this.malla.instanceMatrix.needsUpdate = true;
+    if (this.malla.instanceColor) this.malla.instanceColor.needsUpdate = true;
+  }
+}

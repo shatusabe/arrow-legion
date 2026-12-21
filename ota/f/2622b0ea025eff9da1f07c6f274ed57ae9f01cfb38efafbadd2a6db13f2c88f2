@@ -1,0 +1,211 @@
+/* Texturas dibujadas por código en un <canvas>: suelo, calzada de losas de cristal, cielo en degradado,
+   bandas del sombreado, madera, barril, números de puerta y sombra. Todas pequeñas y sin imágenes externas. */
+import * as THREE from 'three';
+
+function lienzo(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return [c, c.getContext('2d')];
+}
+function textura(c, repetir = false) {
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  if (repetir) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+function azarFijo(s) { return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; }
+function redondo(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+const css = n => (typeof n === 'number' ? '#' + n.toString(16).padStart(6, '0') : n);
+
+/* Suelo del bioma: color plano con dibujos grandes y simples (nada de ruido), que se repite sin costuras.
+   motivo: 'pradera' | 'bosque' | 'desierto' | 'cripta' | 'trono'. */
+export function texSuelo(c1, c2, motivo = 'pradera') {
+  const T = 256, [c, g] = lienzo(T, T), r = azarFijo(77);
+  const CLARO = 'rgba(255,255,255,0.20)', OSCURO = 'rgba(40,20,10,0.14)';
+  g.fillStyle = c1; g.fillRect(0, 0, T, T);
+  /* dibuja en las nueve copias para que el mosaico case por los bordes */
+  const mosaico = (x, y, pinta) => { for (const ox of [-T, 0, T]) for (const oy of [-T, 0, T]) pinta(x + ox, y + oy); };
+  const manchas = (n, color, a0, a1) => {
+    for (let i = 0; i < n; i++) {
+      const x = r() * T, y = r() * T, a = a0 + r() * (a1 - a0), b = a * (0.6 + r() * 0.3), giro = r() * 3;
+      mosaico(x, y, (px, py) => { g.fillStyle = color; g.beginPath(); g.ellipse(px, py, a, b, giro, 0, Math.PI * 2); g.fill(); });
+    }
+  };
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  if (motivo === 'bosque') {
+    manchas(10, c2, 18, 34);
+    for (let i = 0; i < 14; i++) { /* hojas */
+      const x = r() * T, y = r() * T, giro = r() * 3;
+      mosaico(x, y, (px, py) => { g.fillStyle = 'rgba(255,255,255,0.17)'; g.beginPath(); g.ellipse(px, py, 11, 5, giro, 0, Math.PI * 2); g.fill(); });
+    }
+    manchas(8, OSCURO, 4, 8);
+  } else if (motivo === 'desierto') {
+    g.strokeStyle = c2; g.lineWidth = 9;
+    for (let i = 0; i < 5; i++) { /* dunas: ondas con periodo entero, casan solas */
+      const y0 = 26 + i * 51;
+      g.beginPath();
+      for (let x = -8; x <= T + 8; x += 8) {
+        const y = y0 + Math.sin(x / T * Math.PI * 4 + i * 1.7) * 9;
+        if (x === -8) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    manchas(6, CLARO, 4, 8);
+    manchas(5, OSCURO, 3, 6);
+  } else if (motivo === 'cripta') {
+    for (let f = 0; f < 4; f++) for (let k = -1; k < 5; k++) { /* losas */
+      g.globalAlpha = 0.35 + r() * 0.5;
+      g.fillStyle = c2;
+      redondo(g, k * 64 + (f % 2 ? 32 : 0) + 3, f * 64 + 3, 58, 58, 16); g.fill();
+    }
+    g.globalAlpha = 1;
+    manchas(6, OSCURO, 3, 6);
+  } else if (motivo === 'trono') {
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { /* medallones redondos */
+      g.fillStyle = c2; g.beginPath(); g.arc(i * 64 + 32, j * 64 + 32, 23, 0, Math.PI * 2); g.fill();
+      for (const [px, py] of [[i * 64, j * 64], [i * 64 + 64, j * 64 + 64]]) {
+        g.fillStyle = CLARO; g.beginPath(); g.arc(px, py, 6, 0, Math.PI * 2); g.fill();
+      }
+    }
+    manchas(8, 'rgba(255,176,0,0.55)', 2.5, 4.5);
+  } else {
+    manchas(9, c2, 20, 38);
+    manchas(6, CLARO, 8, 16);
+    g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 3;
+    for (let i = 0; i < 12; i++) { /* matas de hierba */
+      const x = r() * T, y = r() * T;
+      mosaico(x, y, (px, py) => {
+        g.beginPath();
+        g.moveTo(px - 5, py); g.lineTo(px - 8, py - 9);
+        g.moveTo(px, py); g.lineTo(px, py - 12);
+        g.moveTo(px + 5, py); g.lineTo(px + 8, py - 9);
+        g.stroke();
+      });
+    }
+    for (let i = 0; i < 7; i++) { /* florecillas */
+      const x = r() * T, y = r() * T;
+      mosaico(x, y, (px, py) => {
+        g.fillStyle = '#FFF8E7'; g.beginPath(); g.arc(px, py, 4.5, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#FFB000'; g.beginPath(); g.arc(px, py, 2, 0, Math.PI * 2); g.fill();
+      });
+    }
+  }
+  g.globalAlpha = 1;
+  return textura(c, true);
+}
+
+/* Calzada de joyero: una losa de cristal claro por carril (3 × 3 por repetición), de cantos muy
+   redondos, con velo de reflejo arriba y un puntito de luz. c1 = cara, c2 = canto, linea = junta.
+   El ancho de la textura es el de la calzada; las juntas entre losas son los separadores de carril. */
+export function texCalzada(c1, c2, linea) {
+  const T = 512, L = T / 3, [c, g] = lienzo(T, T);
+  g.fillStyle = linea; g.fillRect(0, 0, T, T);
+  for (let f = 0; f < 3; f++) for (let k = 0; k < 3; k++) {
+    const x = k * L, y = f * L;
+    g.fillStyle = 'rgba(0,0,0,0.18)'; redondo(g, x + 3, y + 5, L - 6, L - 6, 40); g.fill();     /* sombra de la junta */
+    g.fillStyle = c2; redondo(g, x + 4, y + 4, L - 8, L - 8, 38); g.fill();                     /* canto de la losa */
+    g.fillStyle = c1; redondo(g, x + 10, y + 8, L - 20, L - 22, 32); g.fill();                  /* cara de arriba */
+    if ((f + k) % 2) { g.fillStyle = 'rgba(255,255,255,0.14)'; redondo(g, x + 10, y + 8, L - 20, L - 22, 32); g.fill(); }
+    const velo = g.createLinearGradient(0, y + 12, 0, y + L * 0.55);                            /* reflejo de cristal */
+    velo.addColorStop(0, 'rgba(255,255,255,0.5)');
+    velo.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = velo; redondo(g, x + 18, y + 14, L - 36, L * 0.42, 26); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 3;                                    /* brillo del canto */
+    redondo(g, x + 15, y + 13, L - 30, L - 32, 28); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.8)';                                                       /* puntito de luz */
+    g.beginPath(); g.ellipse(x + 38, y + 32, 10, 5, -0.6, 0, Math.PI * 2); g.fill();
+  }
+  return textura(c, true);
+}
+
+/* Cielo: degradado de arriba (color alto) al horizonte (color de la niebla). Con la cámara fija el
+   horizonte cae a un 5 % del borde de arriba, así que el degradado ocupa justo esa franja. */
+export function texCielo(alto, horizonte) {
+  const [c, g] = lienzo(4, 512), gr = g.createLinearGradient(0, 0, 0, 512);
+  gr.addColorStop(0, css(alto));
+  gr.addColorStop(0.06, css(horizonte));
+  gr.addColorStop(1, css(horizonte));
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 512);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.generateMipmaps = false;
+  t.minFilter = THREE.LinearFilter;
+  return t;
+}
+
+/* Bandas del sombreado de juguete (gradientMap de MeshToonMaterial): 4 pasos, dos en sombra y dos en luz. */
+export function texBandas() {
+  const t = new THREE.DataTexture(new Uint8Array([112, 152, 216, 255]), 4, 1, THREE.RedFormat);
+  t.minFilter = t.magFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+}
+
+export function texMadera() {
+  const [c, g] = lienzo(128, 128), r = azarFijo(5);
+  g.fillStyle = '#E2B777'; g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = i % 2 ? '#D9AB68' : '#EBC387';
+    g.fillRect(0, i * 32 + 2, 128, 28);
+    g.fillStyle = 'rgba(120,70,30,0.35)';
+    for (let k = 0; k < 3; k++) g.fillRect(r() * 100, i * 32 + 6 + r() * 20, 14 + r() * 20, 2);
+  }
+  g.fillStyle = '#9C6B3A';
+  for (let i = 0; i <= 4; i++) g.fillRect(0, i * 32 - 2, 128, 4);
+  return textura(c);
+}
+
+export function texBarril() {
+  const [c, g] = lienzo(128, 128);
+  g.fillStyle = '#C98B4E'; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#8A5A2E';
+  for (let i = 0; i < 8; i++) g.fillRect(i * 16, 0, 3, 128);
+  g.fillStyle = '#F03A2E'; g.fillRect(0, 44, 128, 40);
+  g.fillStyle = '#FFB000'; g.fillRect(0, 58, 128, 12);
+  g.fillStyle = '#EFD772'; g.fillRect(0, 10, 128, 12); g.fillRect(0, 106, 128, 12);
+  g.fillStyle = '#3B2314';
+  g.fillRect(0, 8, 128, 2); g.fillRect(0, 22, 128, 2); g.fillRect(0, 104, 128, 2); g.fillRect(0, 118, 128, 2);
+  return textura(c);
+}
+
+/* Número de una puerta de tropa («+N») para poner sobre la placa de zafiro: fondo transparente
+   (se recorta con alphaTest), letra gorda de diamante pulido; de oro si la puerta vale 5 o más. */
+export function texPuerta(valor) {
+  const W = 384, H = 160, [c, g] = lienzo(W, H), x = W / 2, y = H / 2 + 6;
+  const texto = '+' + valor, oro = valor >= 5;
+  g.font = `900 ${valor >= 10 ? 116 : 132}px "Arial Rounded MT Bold", "Arial Black", "Trebuchet MS", sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineCap = 'round';
+  g.lineWidth = 26; g.strokeStyle = '#0B1240'; g.strokeText(texto, x, y + 3);
+  g.lineWidth = 15; g.strokeStyle = oro ? '#8A5200' : '#2038B8'; g.strokeText(texto, x, y);
+  const gr = g.createLinearGradient(0, y - 56, 0, y + 56);
+  if (oro) {
+    gr.addColorStop(0, '#FFFBD8'); gr.addColorStop(0.45, '#FFD84A'); gr.addColorStop(1, '#FFB21E');
+  } else {
+    gr.addColorStop(0, '#FFFFFF'); gr.addColorStop(0.55, '#DDF5FF'); gr.addColorStop(1, '#A8DCFF');
+  }
+  g.fillStyle = gr; g.fillText(texto, x, y);
+  g.globalCompositeOperation = 'source-atop';                 /* brillo húmedo en la mitad de arriba */
+  g.fillStyle = 'rgba(255,255,255,0.35)';
+  g.beginPath(); g.ellipse(x, y - 44, W * 0.45, 30, 0, 0, Math.PI * 2); g.fill();
+  return textura(c);
+}
+
+export function texSombra() {
+  const [c, g] = lienzo(64, 64);
+  const gr = g.createRadialGradient(32, 32, 4, 32, 32, 31);
+  gr.addColorStop(0, 'rgba(30,18,10,0.50)');
+  gr.addColorStop(0.7, 'rgba(30,18,10,0.28)');
+  gr.addColorStop(1, 'rgba(30,18,10,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return textura(c);
+}

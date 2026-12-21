@@ -1,0 +1,113 @@
+/* Objetos de carril: puertas de tropa, puertas especiales (×2 y −N: sim.portones), cofres con
+   candado, barriles y vasijas-joya del calentamiento. */
+import { VEL_AVANCE, VEL_MONSTRUO, CARRILES, ANCHO_CARRIL, Z_NACE, Z_FUERA, RADIO_BARRIL } from './config.js';
+import { aplicarPremio } from './escuadron.js';
+import { herirMonstruo } from './enemigos.js';
+import { REGLAS } from './reglas.js';
+
+export function nacerPuerta(sim, p) {
+  sim.puertas.push({ vivo: true, carril: p.carril, x: CARRILES[p.carril], z: Z_NACE, valor: p.valor });
+}
+/* Puerta especial. tipo 'x2': dobla los arqueros (con tope); 'menos': quita `valor` (nunca el último).
+   Sigue en la lista (hecho = ya pasó) hasta salir por debajo de la cámara, para que la vista la dibuje. */
+export function nacerPorton(sim, p) {
+  sim.portones.push({ vivo: true, hecho: false, tipo: p.clase, carril: p.carril, x: CARRILES[p.carril], z: Z_NACE, valor: p.valor || 0 });
+}
+export function nacerCofre(sim, p) {
+  sim.cofres.push({ clase: 'c', vivo: true, x: CARRILES[p.carril], z: Z_NACE, vida: p.vida, vidaMax: p.vida, premio: p.premio, mx: 0.9, mz: 0.6, temblor: 0 });
+}
+export function nacerBarril(sim, p) {
+  sim.barriles.push({ clase: 'b', vivo: true, x: CARRILES[p.carril], z: Z_NACE - (p.atras || 0), vida: p.vida, dano: p.dano, mx: 0.6, mz: 0.6 });
+}
+/* Vasija-joya del calentamiento: ya está en la calzada (p.z). Blanco fácil que solo da un poco de oro. */
+export function nacerVasija(sim, p) {
+  sim.vasijas.push({
+    clase: 'v', vivo: true, x: CARRILES[p.carril], z: p.z, vida: p.vida, vidaMax: p.vida, oro: p.oro,
+    mx: 0.75, mz: 0.5, k: sim.vasijas.length,
+  });
+}
+
+function explotar(sim, b) {
+  if (!b.vivo) return;
+  b.vivo = false;
+  sim.eventos.push({ t: 'barril', x: b.x, z: b.z });
+  const r2 = RADIO_BARRIL * RADIO_BARRIL;
+  for (const m of sim.monstruos) {
+    if (!m.vivo) continue;
+    const dx = m.x - b.x, dz = m.z - b.z;
+    if (dx * dx + dz * dz < r2) herirMonstruo(sim, m, b.dano);
+  }
+}
+
+export function actualizarObjetos(sim, dt) {
+  const e = sim.esc, dz = VEL_AVANCE * dt, medio = ANCHO_CARRIL / 2 + 0.05;
+  for (const p of sim.puertas) {
+    p.z += dz;
+    if (p.z >= -0.2) {
+      p.vivo = false;
+      if (Math.abs(p.x - e.x) < medio) {
+        e.tropas += p.valor;
+        sim.eventos.push({ t: 'puerta', x: p.x, valor: p.valor });
+      }
+    }
+  }
+  for (const p of sim.portones) {
+    p.z += dz;
+    if (!p.hecho && p.z >= -0.2) {
+      p.hecho = true;
+      if (Math.abs(p.x - e.x) < medio) {
+        p.vivo = false;
+        let n;
+        if (p.tipo === 'x2') { n = Math.min(e.tropas, REGLAS.x2.tope); e.tropas += n; }
+        else { n = Math.max(0, Math.min(p.valor, e.tropas - 1)); e.tropas -= n; }
+        sim.eventos.push({ t: 'porton', tipo: p.tipo, x: p.x, n });
+      }
+    }
+    if (p.z > Z_FUERA) p.vivo = false;
+  }
+  for (const c of sim.cofres) {
+    c.z += dz;
+    c.temblor = Math.max(0, c.temblor - dt);
+    if (c.z >= -0.1) { c.vivo = false; sim.eventos.push({ t: 'cofrePerdido', x: c.x, z: c.z }); }
+  }
+  for (const b of sim.barriles) {
+    if (!b.vivo) continue;
+    b.z += (VEL_AVANCE + VEL_MONSTRUO) * dt;
+    if (b.z >= -0.8) explotar(sim, b); /* si llega al escuadrón revienta igual */
+  }
+  for (const v of sim.vasijas) { /* la que no se rompe pasa de largo sin más */
+    if (!v.vivo) continue;
+    v.z += dz;
+    if (v.z >= -0.1) { v.vivo = false; sim.eventos.push({ t: 'vasijaIda', x: v.x, z: v.z }); }
+  }
+}
+
+export function herirCofre(sim, c, cantidad) {
+  if (!c.vivo) return;
+  c.vida -= cantidad;
+  c.temblor = 0.15;
+  sim.eventos.push({ t: 'impacto', x: c.x, z: c.z });
+  if (c.vida > 1e-6) return;
+  c.vivo = false;
+  sim.oro += 10 * sim.esc.oroMult;
+  /* cofre de escaparate (premio.min): el arco que da es, como poco, ese (p. ej. el primero que perfora) */
+  if (c.premio && c.premio.min && sim.esc.arco < c.premio.min - 1) sim.esc.arco = c.premio.min - 1;
+  const texto = aplicarPremio(sim, c.premio);
+  sim.eventos.push({ t: 'cofre', x: c.x, z: c.z, texto });
+}
+
+export function herirBarril(sim, b, cantidad) {
+  if (!b.vivo) return;
+  b.vida -= cantidad;
+  if (b.vida <= 1e-6) explotar(sim, b);
+}
+
+export function herirVasija(sim, v, cantidad) {
+  if (!v.vivo) return;
+  v.vida -= cantidad;
+  if (v.vida > 1e-6) return;
+  v.vivo = false;
+  const oro = v.oro * sim.esc.oroMult;
+  sim.oro += oro;
+  sim.eventos.push({ t: 'vasija', x: v.x, z: v.z, oro });
+}

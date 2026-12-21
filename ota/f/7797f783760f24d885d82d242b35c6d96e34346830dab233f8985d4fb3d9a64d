@@ -1,0 +1,4 @@
+/* Iconos de los cinco arcos: imágenes (data URL) sacadas del MISMO modelo 3D del revelado.
+   Las rellena revelado.js al arrancar; las leen el campamento, la pantalla final y el HUD.
+   Sin three.js ni DOM: si una posición está vacía, quien la usa enseña su icono de reserva. */
+export const iconosArco = [];

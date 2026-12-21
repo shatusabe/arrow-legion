@@ -1,0 +1,694 @@
+/* Punto de entrada: portada viva (menú sobre la escena 3D), carga del nivel, bucle con paso fijo,
+   tutorial, pausa (botón y panel con continuar, reiniciar, menú, sonido, calidad, idioma y
+   privacidad), calidad automática, final y ganchos de prueba.
+   extras.js dibuja el calentamiento (vasijas) y el arco en la mano, y revelado.js enseña el arma
+   conseguida en una capa propia que solo se dibuja mientras dura.
+   ANUNCIOS CON RECOMPENSA (anuncios.js; el juego no lleva SDK): «×2 oro» en la pantalla final
+   (pantallas.js) y «Seguir» al perder: antes de la derrota sale la tarjeta #seguir con cuenta atrás
+   de 5 s; si se ve el anuncio, revivir(sim) devuelve el escuadrón (una vez por intento). Con el
+   piloto automático nunca hay anuncios. Ganchos: __juego.anuncio (tipo en curso o null) y
+   __juego.ofertas (botones de anuncio visibles ahora).
+   IDIOMAS (textos.js): selector en la pausa y en el campamento (capa #idiomas con los 8 idiomas);
+   cambiar repinta sin recargar. ?idioma=xx fuerza uno. Gancho: __juego.idioma.
+   PRIVACIDAD: botón en la pausa y en el campamento, visible solo si
+   window.__anuncios.privacidadRequerida() da true; llama a window.__anuncios.privacidad(). */
+import { NIVELES, BIOMAS } from './niveles.js';
+import { PASO, PALETA, limitar } from './config.js';
+import { ARCOS } from './arcos.js';
+import { leer, escribir, inicialDesde } from './guardado.js';
+import { cargarRecursos } from './recursos.js';
+import { crearSim, paso, revivir } from './simulacion.js';
+import { poderEscuadron } from './escuadron.js';
+import { Escena } from './escena.js';
+import { Vista } from './vista.js';
+import { Hud } from './hud.js';
+import { Entrada } from './entrada.js';
+import { pilotar } from './piloto.js';
+import { Sonido } from './sonido.js';
+import { Pantallas } from './pantallas.js';
+import { Portada } from './portada.js';
+import { tacto } from './tacto.js';
+import { joyas, leerCalidad, guardarCalidad } from './joyero.js';
+import { Revelado } from './revelado.js';
+import { Extras } from './extras.js';
+import { anuncios } from './anuncios.js';
+import { ondaRevivir, parpadeo } from './seguirfx.js';
+import { t, traducir, idioma, ponerIdioma, nombreIdioma, alCambiarIdioma, encajarTodo, IDIOMAS } from './textos.js';
+
+const q = new URLSearchParams(location.search);
+const auto = q.get('auto') === '1';
+const rapido = limitar(parseFloat(q.get('rapido')) || 1, 0.1, 40);
+const nivelParam = parseInt(q.get('nivel'), 10);
+const nivelPedido = Number.isFinite(nivelParam) ? limitar(nivelParam, 1, NIVELES.length) : 0;
+
+/* tris y llamadas = renderer.info.render del último fotograma dibujado (con la capa del revelado
+   sumada si está en pantalla); enHorda = monstruos de horda dibujados en él (enCerca: cuántos de
+   ellos con detalle completo); calidad = 'alta' | 'ligera'; anuncio = tipo del anuncio en curso;
+   ofertas = botones de anuncio visibles ahora ('seguir', 'oro_x2'); idioma = código del idioma. */
+const estado = window.__juego = {
+  fase: 'carga', nivel: nivelPedido || 1, tropas: 0, oro: 0, arco: ARCOS[0].id, arcoIndice: 0,
+  distancia: 0, distanciaTotal: 0, fps: 0, poder: 0, bajas: 0, auto, pausado: false, pantalla: null,
+  tris: 0, llamadas: 0, enHorda: 0, enCerca: 0, calidad: joyas.calidad,
+  anuncio: null, ofertas: [], idioma: idioma(),
+};
+
+/* Logo: se precarga con el resto para que la portada no lo enseñe tarde. */
+const URL_LOGO = './assets/ui/logo.png';
+const logoListo = new Promise(bien => {
+  const im = new Image();
+  im.onload = im.onerror = () => bien();
+  im.src = URL_LOGO;
+  setTimeout(bien, 2500);
+});
+{
+  const im = document.getElementById('c-logo');
+  if (im && im.complete && im.naturalWidth && im.parentNode) im.parentNode.classList.add('lista');
+}
+
+const marco = document.getElementById('marco');
+const sonido = new Sonido();
+sonido.instalar();
+anuncios.sonido = sonido;
+const hud = new Hud();
+const escena = new Escena(document.getElementById('lienzo'), marco);
+const vista = new Vista(escena, hud, sonido);
+const portada = new Portada(escena, vista);
+const entrada = new Entrada(marco);
+const pantallas = new Pantallas({ sonido, alJugar: id => empezar(id), alDoblar: n => { banco += n; } });
+/* Arma conseguida: capa de revelado e iconos sacados del mismo modelo 3D; y los añadidos de la vista. */
+const revelado = new Revelado(escena, marco);
+try { revelado.prepararIconos(); } catch (err) { console.warn('sin iconos de arco', err); }
+const extras = new Extras(escena, vista, revelado);
+
+const T_SALIDA = 0.5;    /* lo que dura el vuelo de la cámara de la portada a la partida */
+const T_OFERTA = 5;      /* cuenta atrás de la tarjeta «¿Seguir?» */
+const LARGO_ARO = 264;   /* perímetro del aro de la cuenta atrás (r = 42) */
+const REVIVIR = { minimo: 10, radio: 12, inmune: 2 };
+let nivel = NIVELES[(nivelPedido || 1) - 1];
+let nivelCargado = 0, sim = null, banco = 0, cargando = false, falloCarga = false;
+let finGuardado = false, finVisto = false, ganado = 0, pausado = false, acum = 0;
+let arcoInicial = 0;     /* arco con el que empezó la partida: si acaba con otro, se consiguió un arma */
+let pausaSola = false;   /* la pausa la abrió la pérdida de foco, no el botón */
+let pendiente = null;    /* 'reiniciar' | 'menu' mientras el panel pregunta «¿seguro?» */
+let botonVisto = false;  /* el botón de pausa está a la vista */
+let salida = null;       /* {t}: transición de la portada a la partida en curso */
+let tutorial = null; /* {espera, arrastre, xAnt, hecho, cofre} solo en la primera partida */
+let oferta = null;       /* {t, viendo, sim}: tarjeta «¿Seguir?» abierta */
+let seguirGastado = false; /* ya se ofreció «seguir» en este intento */
+let idiomasAbierto = false; /* la lista de idiomas está a la vista */
+let enPrivacidad = false;   /* formulario de privacidad de la plataforma abierto */
+let pantVista;              /* última pantalla vista por el bucle (para refrescar el botón de privacidad) */
+
+const nombreNivel = n => t('nivel.' + n.id);
+const nombreJefe = n => t('jefe.' + n.jefe);
+
+/* Calidad automática: si nadie ha elegido calidad, se miden los fps de los primeros segundos de
+   partida (tras 1,5 s de calentamiento, durante 4 s) y, por debajo de 50, se baja sola a «ligera». */
+const sonda = { activa: !leerCalidad() && rapido <= 1, t: 0, n: 0, suma: 0 };
+const zCalidad = document.createElement('button');
+zCalidad.id = 'z-calidad';
+zCalidad.type = 'button';
+zCalidad.className = 'boton';
+{
+  const opciones = document.getElementById('z-opciones');
+  if (opciones) opciones.insertBefore(zCalidad, document.getElementById('z-minis'));
+}
+function pintarCalidad() {
+  zCalidad.textContent = t(joyas.calidad === 'ligera' ? 'pausa.calidadLigera' : 'pausa.calidadAlta');
+  zCalidad.classList.toggle('gris', joyas.calidad === 'ligera');
+  zCalidad.setAttribute('aria-pressed', joyas.calidad === 'alta' ? 'true' : 'false');
+  estado.calidad = joyas.calidad;
+}
+function ponerCalidad(calidad, guardar) {
+  escena.ponerCalidad(calidad);
+  if (guardar) guardarCalidad(joyas.calidad);
+  pintarCalidad();
+}
+pintarCalidad();
+
+/* ---------- Idioma y privacidad ---------- */
+
+const elIdiomas = document.getElementById('idiomas');
+const elLista = document.getElementById('l-lista');
+const elPausa = document.getElementById('pausa');
+
+/* Rótulo de los botones de idioma (nombre nativo del actual) y lista de los 8. */
+function pintarIdiomas() {
+  const act = idioma();
+  estado.idioma = act;
+  for (const id of ['z-idiomat', 't-idiomat']) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = nombreIdioma(act);
+  }
+  if (elLista) {
+    elLista.innerHTML = IDIOMAS.map(i =>
+      `<button class="boton${i.id === act ? ' premio' : ''}" type="button" data-id="${i.id}" lang="${i.id}">${i.nombre}</button>`).join('');
+  }
+}
+function abrirIdiomas(si) {
+  if (!elIdiomas) return;
+  idiomasAbierto = !!si;
+  if (si) pintarIdiomas();
+  elIdiomas.classList.toggle('vista', idiomasAbierto);
+  if (si) encajarTodo(elIdiomas);
+}
+if (elLista) {
+  elLista.addEventListener('click', ev => {
+    const b = ev.target.closest ? ev.target.closest('button[data-id]') : null;
+    if (!b || anuncios.enCurso) return;
+    sonido.activar();
+    sonido.tocar('clic', 1.25);
+    ponerIdioma(b.dataset.id);   /* repinta todo sin recargar (ver alCambiarIdioma, abajo) */
+    abrirIdiomas(false);
+  });
+}
+
+function privacidadVisible() {
+  try {
+    const p = window.__anuncios;
+    return !!(p && typeof p.privacidadRequerida === 'function' && p.privacidadRequerida() === true);
+  } catch (err) { return false; }
+}
+function pintarPrivacidad() {
+  const si = privacidadVisible();
+  for (const id of ['z-privacidad', 't-privacidad']) {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('vista', si);
+  }
+}
+/* Abre el formulario de consentimiento de la plataforma; el juego queda en pausa mientras. */
+async function abrirPrivacidad() {
+  if (enPrivacidad) return;
+  enPrivacidad = true;
+  if (enPartida()) pausar(true);
+  try {
+    const p = window.__anuncios;
+    if (p && typeof p.privacidad === 'function') await p.privacidad();
+  } catch (err) { console.warn('privacidad', err); }
+  enPrivacidad = false;
+  pintarPrivacidad();
+}
+
+alCambiarIdioma(() => {
+  pintarCalidad();
+  hud.sonidoPausa(sonido.mudo);
+  pintarIdiomas();
+  if (pausado && pendiente) preguntar(pendiente);
+  if (pausado && elPausa) encajarTodo(elPausa);
+});
+pintarIdiomas();
+pintarPrivacidad();
+
+/* Carga los modelos del nivel y monta su bioma y sus hordas. Si falla, lo anterior sigue montado. */
+async function montarNivel(id) {
+  const n = NIVELES[id - 1], bioma = BIOMAS[n.bioma];
+  const rec = await cargarRecursos(n, bioma, (f, texto) => hud.carga(f, texto));
+  escena.ponerBioma(bioma, rec.atrezzo, n.bioma);
+  vista.montar(n, rec);
+  nivelCargado = id;
+  marco.classList.remove('sin3d');
+}
+
+async function empezar(id) {
+  if (cargando || salida) return;
+  id = limitar(id, 1, NIVELES.length);
+  /* Desde la portada, con el nivel ya montado: la cámara vuela a la posición de juego (≤ 0,6 s). */
+  const desdePortada = pantallas.actual === 'menu' && nivelCargado === id;
+  if (desdePortada) tacto.toque.t = -1e9;   /* sin cortinilla: la transición es la propia cámara */
+  pantallas.mostrar(null);
+  nivel = NIVELES[id - 1];
+  estado.nivel = id;
+  if (desdePortada) {
+    marco.classList.add('con-ui', 'saliendo'); /* el HUD sigue oculto y el menú se va animado */
+    salida = { t: 0 };
+    return;
+  }
+  if (nivelCargado === id) { nuevaPartida(); return; } /* mismo nivel: reinicio inmediato */
+  cargando = true;
+  falloCarga = false;
+  portada.cerrar();
+  cerrarOferta();
+  sim = null;
+  estado.fase = 'carga';
+  hud.carga(0, nombreNivel(nivel));
+  try {
+    await montarNivel(id);
+    hud.ocultarCarga();
+    cargando = false;
+    nuevaPartida();
+  } catch (err) {
+    console.error(err);
+    cargando = false;
+    falloCarga = true;
+    hud.carga(0, t('carga.fallo', { error: err && err.message ? err.message : String(err) }));
+  }
+}
+
+/* Fin del vuelo de cámara: se retira la portada y arranca la partida. */
+function acabarSalida() {
+  salida = null;
+  marco.classList.remove('saliendo', 'con-ui');
+  nuevaPartida();
+}
+
+/* Arranque normal: se monta el bioma del último nivel abierto y se enseña la portada encima. */
+async function abrirPortada() {
+  const id = limitar(pantallas.elegido, 1, NIVELES.length);
+  cargando = true;
+  estado.fase = 'carga';
+  hud.carga(0, t('carga.preparando'));
+  try {
+    await montarNivel(id);
+    nivel = NIVELES[id - 1];
+    estado.nivel = id;
+  } catch (err) {
+    console.warn('portada sin escena 3D', err);
+  }
+  await logoListo;
+  cargando = false;
+  marco.classList.toggle('sin3d', !nivelCargado);
+  hud.ocultarCarga();
+  pantallas.mostrar('menu');
+  estado.fase = 'menu';
+}
+
+function nuevaPartida() {
+  portada.cerrar();
+  cerrarOferta();
+  seguirGastado = false;   /* intento nuevo: se puede «seguir» otra vez */
+  const guardado = leer();
+  banco = guardado.oro;
+  sim = crearSim(nivel, inicialDesde(guardado));
+  arcoInicial = sim.esc.arco;
+  entrada.fijar(0);
+  vista.reiniciar();
+  extras.reiniciar();
+  revelado.cancelar();
+  finGuardado = finVisto = false;
+  ganado = 0;
+  acum = 0;
+  sonda.t = 0; sonda.n = 0; sonda.suma = 0;
+  tutorial = (!auto && !guardado.tutorial) ? { espera: true, arrastre: 0, xAnt: 0, hecho: false, cofre: false } : null;
+  hud.tutorial(!!tutorial);
+  if (!tutorial) hud.anunciar(t('menu.nivel', { n: nivel.id, nombre: nombreNivel(nivel) }), PALETA.crema);
+}
+
+/* En cuanto acaba la partida el oro ganado va al guardado, para que la tienda lo encuentre. */
+function guardarFin() {
+  finGuardado = true;
+  ganado = Math.floor(sim.oro);
+  const d = leer();
+  d.oro += ganado;
+  if (sim.fase === 'victoria') {
+    d.superado = Math.max(d.superado, nivel.id);
+    d.nivelMax = Math.max(d.nivelMax, Math.min(NIVELES.length, nivel.id + 1));
+  }
+  escribir(d);
+  hud.tutorial(false);
+}
+
+/* Pasado el remate (jefe cayendo o arquero huyendo) sale la pantalla final con sus botones. */
+function mostrarFin() {
+  finVisto = true;
+  const victoria = sim.fase === 'victoria', j = sim.jefe;
+  let cerca, barra = null, barraJefe = false;
+  if (victoria) cerca = t('fin.derrotado', { nombre: nombreJefe(nivel) });
+  else if (j) {
+    const queda = limitar(j.vida / j.vidaMax, 0, 1);
+    cerca = t('fin.quedaba', { nombre: nombreJefe(nivel), n: Math.max(1, Math.round(queda * 100)) });
+    barra = queda; barraJefe = true;
+  } else {
+    const hecho = limitar(sim.distancia / sim.largo, 0, 1);
+    cerca = t('fin.oleada', { n: Math.floor(hecho * 100) });
+    barra = hecho;
+  }
+  revelado.cancelar();
+  pantallas.fin({
+    victoria, nivel, ganado, bajas: sim.bajas, cerca, barra, barraJefe,
+    siguiente: victoria && nivel.id < NIVELES.length,
+    arma: sim.esc.arco > arcoInicial ? sim.esc.arco : null,
+  });
+}
+
+/* ---------- «Seguir» al perder (anuncio con recompensa) ---------- */
+
+const elSeguir = document.getElementById('seguir');
+const elAro = document.getElementById('s-aro');
+const elCuenta = document.getElementById('s-cuenta');
+const elVuelve = document.getElementById('s-vuelve');
+
+function pintarOferta() {
+  if (!oferta) return;
+  const f = limitar(oferta.t / T_OFERTA, 0, 1);
+  if (elAro) elAro.style.strokeDashoffset = (LARGO_ARO * (1 - f)).toFixed(1);
+  const n = String(Math.max(0, Math.ceil(oferta.t)));
+  if (elCuenta && elCuenta.textContent !== n) elCuenta.textContent = n;
+}
+
+/* El escuadrón acaba de caer y hay anuncio: la simulación se queda parada y sale la tarjeta.
+   El evento 'derrota' se guarda (ni sintonía ni destello todavía): si no se sigue, vuelve a su sitio. */
+function abrirOferta() {
+  seguirGastado = true;
+  for (let i = sim.eventos.length - 1; i >= 0; i--) if (sim.eventos[i].t === 'derrota') sim.eventos.splice(i, 1);
+  oferta = { t: T_OFERTA, viendo: false, sim };
+  hud.tutorial(false);
+  if (elVuelve) elVuelve.textContent = String(Math.max(REVIVIR.minimo, Math.floor((sim.mejor || 0) / 2)));
+  if (elSeguir) { elSeguir.classList.remove('viendo'); elSeguir.classList.add('vista'); encajarTodo(elSeguir); }
+  pintarOferta();
+  sonido.tocar('opaco', 0.8);
+}
+
+function cerrarOferta() {
+  oferta = null;
+  if (elSeguir) elSeguir.classList.remove('vista', 'viendo');
+}
+
+/* «No, gracias», cuenta a cero o anuncio fallido: derrota normal (con su «×2 oro»). */
+function rechazarSeguir() {
+  if (!oferta || oferta.viendo) return;
+  const s = oferta.sim;
+  cerrarOferta();
+  if (s === sim && sim && sim.fase === 'derrota') sim.eventos.push({ t: 'derrota' });
+}
+
+async function aceptarSeguir() {
+  if (!oferta || oferta.viendo) return;
+  const o = oferta;
+  o.viendo = true;
+  if (elSeguir) elSeguir.classList.add('viendo');
+  const ok = await anuncios.ver('seguir');
+  if (oferta !== o) return;
+  o.viendo = false;
+  if (!ok || o.sim !== sim) { rechazarSeguir(); return; }
+  cerrarOferta();
+  if (revivir(sim, REVIVIR)) {
+    acum = 0;
+    try { ondaRevivir(vista, REVIVIR.radio); } catch (err) { console.warn('sin onda de choque', err); }
+  } else if (sim.fase === 'derrota') sim.eventos.push({ t: 'derrota' });
+}
+
+/* ---------- Pausa ---------- */
+
+/* Hay una partida en marcha que se puede pausar (ni carga, ni menús, ni remate final). */
+function enPartida() { return !!sim && !cargando && !salida && sim.fase === 'jugando' && pantallas.actual === null; }
+
+/* Abre o cierra el panel de pausa. Solo se abre con la partida en marcha; `sola` = por pérdida de foco. */
+function pausar(si, sola = false) {
+  if (si) {
+    if (pausado || !enPartida()) return;
+    pausado = true;
+    pausaSola = sola;
+  } else {
+    if (!pausado) return;
+    pausado = false;
+    pausaSola = false;
+  }
+  pendiente = null;
+  estado.pausado = pausado;
+  hud.sonidoPausa(sonido.mudo);
+  pintarCalidad();
+  hud.pausa(pausado);
+  if (pausado) {
+    pintarPrivacidad();
+    pintarIdiomas();
+    if (elPausa) encajarTodo(elPausa);
+  }
+}
+
+/* Pregunta de confirmación en el mismo panel (null = volver a las opciones). */
+function preguntar(que) {
+  if (!pausado) return;
+  pendiente = que || null;
+  hud.confirmar(que === 'menu' ? t('pausa.salir') : que === 'reiniciar' ? t('pausa.reiniciarP') : null);
+}
+
+/* Abandona la partida en curso sin sumar su oro (solo guardarFin lo suma, y aquí no se llama).
+   aMenu: vuelve al menú principal; si no, empieza el mismo nivel de cero. */
+function abandonar(aMenu) {
+  pausado = false;
+  pausaSola = false;
+  pendiente = null;
+  estado.pausado = false;
+  hud.pausa(false);
+  cerrarOferta();
+  if (!aMenu) { nuevaPartida(); return; }
+  sim = null;
+  tutorial = null;
+  acum = 0;
+  finGuardado = finVisto = false;
+  ganado = 0;
+  hud.tutorial(false);
+  hud.jefe(-1, '');
+  vista.reiniciar();
+  extras.reiniciar();
+  revelado.cancelar();
+  pantallas.elegido = nivel.id;
+  pantallas.mostrar('menu');
+  estado.fase = 'menu';
+}
+
+/* Botones de la pausa, de «seguir» y de la lista de idiomas. Los toques sobre ellos no llegan al
+   arrastre del escuadrón (el tacto de juguete sí los ve: escucha en captura). */
+for (const id of ['b-pausa', 'pausa', 'seguir', 'idiomas', 'bloqueo']) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('pointerdown', ev => ev.stopPropagation());
+}
+function boton(id, son, tono, fn) {
+  const b = document.getElementById(id);
+  if (!b) return;
+  b.addEventListener('click', () => {
+    if (anuncios.enCurso) return;   /* botones bloqueados mientras se ve un anuncio */
+    sonido.activar();
+    if (son) sonido.tocar(son, tono);
+    b.blur();
+    fn();
+  });
+}
+boton('b-pausa', 'clic', 0.9, () => pausar(true));
+boton('z-continuar', 'clic', 1.25, () => pausar(false));
+boton('z-reiniciar', 'clic', 1, () => preguntar('reiniciar'));
+boton('z-menu', 'volver', 1, () => preguntar('menu'));
+boton('z-no', 'volver', 1, () => preguntar(null));
+boton('z-si', 'clic', 1.1, () => {
+  const que = pendiente;
+  if (!pausado || !que) return;
+  abandonar(que === 'menu');
+});
+boton('z-sonido', null, 1, () => {
+  const mudo = sonido.alternar();
+  hud.sonidoPausa(mudo);
+  pantallas.pintarSonido();
+  if (!mudo) sonido.tocar('clic', 1.4);
+});
+/* Interruptor de calidad: lo que elige el jugador se guarda y apaga la medición automática. */
+boton('z-calidad', 'clic', 1.1, () => {
+  sonda.activa = false;
+  ponerCalidad(joyas.calidad === 'alta' ? 'ligera' : 'alta', true);
+});
+boton('s-si', 'clic', 1.25, () => { aceptarSeguir(); });
+boton('s-no', 'volver', 1, () => rechazarSeguir());
+/* Idioma y privacidad: en la pausa y en el campamento. */
+boton('z-idioma', 'clic', 1.1, () => abrirIdiomas(true));
+boton('t-idioma', 'clic', 1.1, () => abrirIdiomas(true));
+boton('l-volver', 'volver', 1, () => abrirIdiomas(false));
+boton('z-privacidad', 'clic', 1, () => { abrirPrivacidad(); });
+boton('t-privacidad', 'clic', 1, () => { abrirPrivacidad(); });
+
+entrada.alToque = () => {
+  if (anuncios.enCurso || oferta || idiomasAbierto) return;
+  if (falloCarga) { falloCarga = false; hud.ocultarCarga(); pantallas.mostrar('menu'); return; }
+  if (pausado || salida) return; /* en pausa solo mandan los botones del panel */
+  if (tutorial && tutorial.espera && pantallas.actual === null) tutorial.espera = false;
+};
+window.addEventListener('keydown', ev => {
+  if (ev.repeat || anuncios.enCurso) return;
+  if (idiomasAbierto) { /* lista de idiomas: Esc la cierra; lo demás no pasa a lo de debajo */
+    if (ev.key === 'Escape') abrirIdiomas(false);
+    return;
+  }
+  if (oferta) { /* tarjeta «¿Seguir?»: Intro acepta, Esc dice que no */
+    if (ev.key === 'Enter') aceptarSeguir();
+    else if (ev.key === 'Escape') rechazarSeguir();
+    return;
+  }
+  if (ev.key === 'Escape' || ev.key === 'p' || ev.key === 'P') { /* escritorio: pausa con Esc o P */
+    if (pausado) { if (pendiente) preguntar(null); else pausar(false); }
+    else pausar(true);
+    return;
+  }
+  if (ev.key === 'Enter') {
+    if (pausado) { if (!pendiente) pausar(false); }
+    else if (pantallas.actual && !cargando) pantallas.intro();
+  }
+});
+/* Perder el foco abre el mismo panel de pausa; se sale de él con «Continuar».
+   Con piloto automático solo se pausa si la pestaña se oculta, y sigue sola al volver. */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pausar(true, true);
+  else if (auto && pausaSola) pausar(false);
+});
+if (!auto) window.addEventListener('blur', () => pausar(true, true));
+
+let ultimo = performance.now(), fps = 60;
+function cuadro(ahora) {
+  requestAnimationFrame(cuadro);
+  let dt = (ahora - ultimo) / 1000;
+  ultimo = ahora;
+  const dtCrudo = dt;
+  if (dt > 0 && dt < 0.5) fps += (1 / dt - fps) * 0.05;
+  estado.fps = Math.round(fps);
+  dt = Math.min(Math.max(dt, 0), 0.1);
+
+  const pant = pantallas.actual;
+  estado.pantalla = oferta ? 'seguir' : pant;
+  if (pant !== pantVista) { pantVista = pant; pintarPrivacidad(); } /* la plataforma puede llegar tarde */
+  /* Anuncios: tipo en curso y botones de anuncio visibles ahora. */
+  estado.anuncio = anuncios.enCurso;
+  {
+    const of = [];
+    if (!anuncios.enCurso) {
+      if (oferta) of.push('seguir');
+      if (pantallas.x2Visto && pant === 'fin') of.push('oro_x2');
+    }
+    estado.ofertas = of;
+  }
+  /* El botón de pausa solo está con la partida en marcha (ni carga, ni menús, ni final, ni panel abierto). */
+  const verBoton = enPartida() && !pausado;
+  if (verBoton !== botonVisto) { botonVisto = verBoton; hud.botonPausa(verBoton); }
+
+  /* Portada: el menú principal se dibuja sobre la escena viva; al pulsar JUGAR, la cámara vuela. */
+  if (pant === 'menu' || salida) {
+    estado.fase = 'menu';
+    estado.oro = Math.floor(pantallas.oroVisto);
+    extras.limpiar();        /* ni vasijas ni arcos de la partida anterior en la portada */
+    revelado.cancelar();
+    if (nivelCargado && !cargando) {
+      let u = 0;
+      if (salida) { salida.t += dt; u = Math.min(1, salida.t / T_SALIDA); }
+      portada.dibujar(dt, u);
+      const medida = escena.renderer.info.render;
+      estado.tris = medida.triangles;
+      estado.llamadas = medida.calls;
+      if (salida && u >= 1) acabarSalida();
+    } else if (salida) acabarSalida();
+    return;
+  }
+  if (pant && pant !== 'fin') { /* campamento o mapa: la partida no corre ni se dibuja */
+    estado.fase = 'menu';
+    estado.oro = Math.floor(pantallas.oroVisto);
+    return;
+  }
+  if (!sim) { estado.fase = 'carga'; return; }
+
+  /* Tarjeta «¿Seguir?»: cuenta atrás (parada mientras se ve el anuncio). */
+  if (oferta && !oferta.viendo) {
+    oferta.t -= dt;
+    pintarOferta();
+    if (oferta.t <= 0) rechazarSeguir();
+  }
+
+  let pasos = 0;
+  const quieto = pausado || (tutorial && tutorial.espera) || !!oferta || !!anuncios.enCurso || enPrivacidad;
+  if (!quieto) {
+    entrada.actualizar(dt);
+    acum += dt * rapido;
+    const tope = Math.ceil(7 * rapido) + 2;
+    while (acum >= PASO && pasos < tope) {
+      if (auto) { if ((sim.pasos & 3) === 0) sim.objetivoX = pilotar(sim); }
+      else sim.objetivoX = entrada.x;
+      paso(sim, PASO);
+      acum -= PASO;
+      pasos++;
+    }
+    if (pasos === tope) acum = 0;
+  }
+
+  /* Calidad automática: media de fps de los primeros segundos de partida real. */
+  if (sonda.activa && !quieto && sim.fase === 'jugando' && !document.hidden && dtCrudo > 0 && dtCrudo < 0.25) {
+    sonda.t += dtCrudo;
+    if (sonda.t > 1.5) {
+      sonda.n++;
+      sonda.suma += dtCrudo;
+      if (sonda.suma >= 4) {
+        sonda.activa = false;
+        if (sonda.n / sonda.suma < 50 && joyas.calidad === 'alta') ponerCalidad('ligera', true);
+      }
+    }
+  }
+
+  /* Tutorial: la mano se va cuando el jugador ha arrastrado de verdad; después, un único aviso en el primer cofre. */
+  if (tutorial && sim.fase === 'jugando') {
+    tutorial.arrastre += Math.abs(entrada.x - tutorial.xAnt);
+    tutorial.xAnt = entrada.x;
+    if (!tutorial.hecho && tutorial.arrastre > 2.5) {
+      tutorial.hecho = true;
+      hud.tutorial(false);
+      const d = leer(); d.tutorial = true; escribir(d);
+    }
+    if (!tutorial.cofre && sim.cofres.length && sim.cofres[0].z > -40) {
+      tutorial.cofre = true;
+      hud.anunciar(t('tutorial.cofre'), PALETA.ambar);
+    }
+  }
+
+  /* El escuadrón acaba de caer: antes de la derrota, «¿Seguir?» (una vez por intento, nunca con el
+     piloto, y solo si la plataforma tiene anuncio ahora mismo). */
+  if (sim.fase === 'derrota' && !finGuardado && !oferta && !seguirGastado && !auto && elSeguir && anuncios.disponible('seguir')) {
+    abrirOferta();
+  }
+
+  if (sim.fase !== 'jugando' && !oferta) {
+    if (!finGuardado) guardarFin();
+    if (!finVisto && sim.tFin >= 1.4) mostrarFin();
+  }
+
+  const e = sim.esc, arco = ARCOS[e.arco];
+  estado.fase = sim.fase; estado.nivel = nivel.id; estado.tropas = e.tropas;
+  estado.oro = Math.floor(finGuardado ? banco + ganado : banco + sim.oro);
+  estado.arco = arco.id; estado.arcoIndice = e.arco;
+  estado.distancia = sim.distancia; estado.distanciaTotal = sim.largo;
+  estado.poder = poderEscuadron(e); estado.bajas = sim.bajas;
+  estado.calidad = joyas.calidad;
+
+  /* La barra mide lo mismo que antes (avance del nivel), pero se lee como «cuánta oleada llevamos». */
+  const avance = limitar(sim.distancia / sim.largo, 0, 1);
+  hud.actualizar({
+    tropas: e.tropas, oro: estado.oro, arco: t('arco.' + arco.id), arcoColor: '#' + arco.color.toString(16).padStart(6, '0'),
+    progreso: avance,
+    nivel: sim.jefe ? t('hud.jefe', { nombre: nombreNivel(nivel) })
+      : t('hud.oleada', { nombre: nombreNivel(nivel), n: Math.floor(avance * 100) }),
+  });
+  extras.antes(sim);                    /* eventos del calentamiento y del arma nueva (antes de que la vista los vacíe) */
+  vista.dibujar(sim, pasos * PASO);
+  extras.despues(sim, pasos * PASO);    /* vasijas y arcos en la mano */
+  {
+    /* La barra de vida del capitán la rotula extras.js en español: aquí se pasa al idioma actual. */
+    const bn = extras.barraN;
+    if (bn && bn._t) {
+      const tx = traducir(bn._t);
+      if (bn._tx !== tx) { bn._tx = tx; bn.textContent = tx; }
+    }
+  }
+  parpadeo(sim, vista, extras);         /* invulnerabilidad tras «seguir»: el escuadrón parpadea */
+  revelado.hud(e.arco);                 /* icono del arma en el indicador del HUD */
+  escena.dibujar(dt, e.x);
+
+  /* Presupuesto de dibujo del fotograma recién pintado, para comprobarlo desde fuera.
+     El revelado es otra pasada del mismo renderer: sus cifras se suman. */
+  const medida = escena.renderer.info.render;
+  let tris = medida.triangles, llamadas = medida.calls;
+  if (revelado.dibujar(quieto ? 0 : dt)) { tris += medida.triangles; llamadas += medida.calls; }
+  estado.tris = tris;
+  estado.llamadas = llamadas;
+  estado.enHorda = vista.enHorda;
+  estado.enCerca = vista.enCerca;
+}
+
+requestAnimationFrame(cuadro);
+if (auto || nivelPedido) {
+  /* ?auto=1 y ?nivel=N arrancan la partida directamente, sin portada. */
+  if (nivelPedido) pantallas.elegido = nivelPedido;
+  empezar(nivelPedido || 1);
+} else {
+  abrirPortada();
+}

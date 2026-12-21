@@ -1,0 +1,688 @@
+{
+ "version": "1.0.3",
+ "nativoMin": "1.0",
+ "notas": "Mantenimiento: los assets de pago ya no se publican sueltos; la app los saca del APK",
+ "fecha": "2026-12-21T04:12:01.385Z",
+ "manifest": [
+  {
+   "file_name": "assets/atrezzo/bridge.glb",
+   "file_hash": "cafd760fb763fe2a76ad84b469683d18209a2b2ff013b1e11516d0fd62be2a6d",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/cafd760fb763fe2a76ad84b469683d18209a2b2ff013b1e11516d0fd62be2a6d"
+  },
+  {
+   "file_name": "assets/atrezzo/building-platform.glb",
+   "file_hash": "85ad0b7248bc6f87fb18d073c75542d264fba370021f46723b1ad8c34ed1969c",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/85ad0b7248bc6f87fb18d073c75542d264fba370021f46723b1ad8c34ed1969c"
+  },
+  {
+   "file_name": "assets/atrezzo/building-roof.glb",
+   "file_hash": "1cd53687108ae5a21ec8392e9b1c588e912262f0ae63a569c494d627c3c05009",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/1cd53687108ae5a21ec8392e9b1c588e912262f0ae63a569c494d627c3c05009"
+  },
+  {
+   "file_name": "assets/atrezzo/building-structure.glb",
+   "file_hash": "d991f7b82d66791a37e18c218a3127b15fc4ebe799c104b9e3bdcda878a8873f",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/d991f7b82d66791a37e18c218a3127b15fc4ebe799c104b9e3bdcda878a8873f"
+  },
+  {
+   "file_name": "assets/atrezzo/character-archer.glb",
+   "file_hash": "0fd0f92e452ffab13529e51037cc804edf6ff3134f6bdd614b7aaea9ae6feb3b",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/0fd0f92e452ffab13529e51037cc804edf6ff3134f6bdd614b7aaea9ae6feb3b"
+  },
+  {
+   "file_name": "assets/atrezzo/fence.glb",
+   "file_hash": "de55047cc1cda50dbd7a2f7a240ffc3534744aabaa5a2d91efb2fcd0f4c4b7d8",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/de55047cc1cda50dbd7a2f7a240ffc3534744aabaa5a2d91efb2fcd0f4c4b7d8"
+  },
+  {
+   "file_name": "assets/atrezzo/flag.glb",
+   "file_hash": "0109c325cd873be628107da549a18a2345b1318062807050038be0361f5cad97",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/0109c325cd873be628107da549a18a2345b1318062807050038be0361f5cad97"
+  },
+  {
+   "file_name": "assets/atrezzo/ladder.glb",
+   "file_hash": "77a90f50d38139223fd4cbf67d9367730872c27552637b6112b2793e79d29b94",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/77a90f50d38139223fd4cbf67d9367730872c27552637b6112b2793e79d29b94"
+  },
+  {
+   "file_name": "assets/atrezzo/patch-dirt.glb",
+   "file_hash": "0072eff50ddf6cfca2655e994ebf6654ef00f5f34ca5e09b5af654b668186abb",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/0072eff50ddf6cfca2655e994ebf6654ef00f5f34ca5e09b5af654b668186abb"
+  },
+  {
+   "file_name": "assets/atrezzo/patch-grass.glb",
+   "file_hash": "bfec799fb5ee7d57baa444982378a917d40868d88773e1fec43656f9d754ebca",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/bfec799fb5ee7d57baa444982378a917d40868d88773e1fec43656f9d754ebca"
+  },
+  {
+   "file_name": "assets/atrezzo/plant.glb",
+   "file_hash": "4ce1784382a2c986b5a63cd4cf7fc41f8775148464021fc4e10d780cc7892789",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/4ce1784382a2c986b5a63cd4cf7fc41f8775148464021fc4e10d780cc7892789"
+  },
+  {
+   "file_name": "assets/atrezzo/platform.glb",
+   "file_hash": "72e893bd37b34311437912677881eebe73732d8ff0246c4d05548a35aebc6cb5",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/72e893bd37b34311437912677881eebe73732d8ff0246c4d05548a35aebc6cb5"
+  },
+  {
+   "file_name": "assets/atrezzo/rocks-high.glb",
+   "file_hash": "226728a03989a1ce52ea64b55e3d9e2ff89004f7eaca9f74c2fafda7c84bbe49",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/226728a03989a1ce52ea64b55e3d9e2ff89004f7eaca9f74c2fafda7c84bbe49"
+  },
+  {
+   "file_name": "assets/atrezzo/rocks-low.glb",
+   "file_hash": "f98f27210e6d4f43192290fff8af07e0e79bdd25604b78c44a8bd7b3d98ea259",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/f98f27210e6d4f43192290fff8af07e0e79bdd25604b78c44a8bd7b3d98ea259"
+  },
+  {
+   "file_name": "assets/atrezzo/rocks-ramp.glb",
+   "file_hash": "e09b699180e66a615be406d0ca8b1e1f42d573589a41c0067988418bc548d807",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/e09b699180e66a615be406d0ca8b1e1f42d573589a41c0067988418bc548d807"
+  },
+  {
+   "file_name": "assets/atrezzo/stones.glb",
+   "file_hash": "f46682b8eb8110fabe17f1da8e226bd2471046a25d907e41fd43ad9695f4c397",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/f46682b8eb8110fabe17f1da8e226bd2471046a25d907e41fd43ad9695f4c397"
+  },
+  {
+   "file_name": "assets/atrezzo/target.glb",
+   "file_hash": "b336de802798e481291486a7a7de587aa2a229fffb4fc5f3d226e9873d96c3b6",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/b336de802798e481291486a7a7de587aa2a229fffb4fc5f3d226e9873d96c3b6"
+  },
+  {
+   "file_name": "assets/atrezzo/tent.glb",
+   "file_hash": "a3f6e7a1597ccbf57f5345e6647844e21f632e03c5faae9a45af7140c7371262",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/a3f6e7a1597ccbf57f5345e6647844e21f632e03c5faae9a45af7140c7371262"
+  },
+  {
+   "file_name": "assets/atrezzo/Textures/colormap.png",
+   "file_hash": "319f1087d8ed50a8794f9a8179f64671d5595f2365fdf3e47ec2d4eb74dba20f",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/319f1087d8ed50a8794f9a8179f64671d5595f2365fdf3e47ec2d4eb74dba20f"
+  },
+  {
+   "file_name": "assets/atrezzo/tree-high.glb",
+   "file_hash": "c86332ac085c2a7f0f926ea9f51907bbd9354561f5717cf95dc2cfcaaff873b1",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/c86332ac085c2a7f0f926ea9f51907bbd9354561f5717cf95dc2cfcaaff873b1"
+  },
+  {
+   "file_name": "assets/atrezzo/tree.glb",
+   "file_hash": "0075d5059c1ea855fecc1dba3c6262c3a01924c50b971ddde2eb8b0b5a62851a",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/0075d5059c1ea855fecc1dba3c6262c3a01924c50b971ddde2eb8b0b5a62851a"
+  },
+  {
+   "file_name": "assets/atrezzo/weapon-arrow.glb",
+   "file_hash": "d84f466836daea08ab3e954e2dd660b8bebe2f86463875173ff661fb4b606a52",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/d84f466836daea08ab3e954e2dd660b8bebe2f86463875173ff661fb4b606a52"
+  },
+  {
+   "file_name": "assets/atrezzo/weapon-bow.glb",
+   "file_hash": "093e834c1edf85b4e2d2ee18490e21230088ba98022dad18a799b66ee8bea689",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/093e834c1edf85b4e2d2ee18490e21230088ba98022dad18a799b66ee8bea689"
+  },
+  {
+   "file_name": "assets/heroes/Barbarian.glb",
+   "file_hash": "d37824a1d6e8e8af57ef9ae4a87e9271c3986210fbc432fb44670749a577ccac",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/d37824a1d6e8e8af57ef9ae4a87e9271c3986210fbc432fb44670749a577ccac"
+  },
+  {
+   "file_name": "assets/heroes/Mage.glb",
+   "file_hash": "1f7d891bde50b879c70965f155b7b765b166dc3f8518e5abb86c0002f191a26e",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/1f7d891bde50b879c70965f155b7b765b166dc3f8518e5abb86c0002f191a26e"
+  },
+  {
+   "file_name": "assets/heroes/Ranger.glb",
+   "file_hash": "3a0b0166b9d61d58dcaaa739c3cc0538be46e00d2928dd5cb513d9a41770d2e9",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/3a0b0166b9d61d58dcaaa739c3cc0538be46e00d2928dd5cb513d9a41770d2e9"
+  },
+  {
+   "file_name": "assets/heroes/Rig_Medium_CombatRanged.glb",
+   "file_hash": "7fef1fc0e7b0feafd34b8e12d23f514c8c1f9d068047a691b854b56f1774dff5",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/7fef1fc0e7b0feafd34b8e12d23f514c8c1f9d068047a691b854b56f1774dff5"
+  },
+  {
+   "file_name": "assets/heroes/Rig_Medium_General.glb",
+   "file_hash": "5f725c0f745f36078c7238968cd5c04843cbc6260689eb6e7f5e2bbd7ffdd7ad",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/5f725c0f745f36078c7238968cd5c04843cbc6260689eb6e7f5e2bbd7ffdd7ad"
+  },
+  {
+   "file_name": "assets/heroes/Rig_Medium_MovementBasic.glb",
+   "file_hash": "11422afd50abf7e8c92ea107e2e0bc94abd38023d6d15f55ad580347efbfa29e",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/11422afd50abf7e8c92ea107e2e0bc94abd38023d6d15f55ad580347efbfa29e"
+  },
+  {
+   "file_name": "assets/monstruos/Bat.s.glb",
+   "file_hash": "7d8ea18ab03a20431b9902191fe78eaf70d4f77254c0c48ecc4ce87570be92fb",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/7d8ea18ab03a20431b9902191fe78eaf70d4f77254c0c48ecc4ce87570be92fb"
+  },
+  {
+   "file_name": "assets/monstruos/BattleBee.s.glb",
+   "file_hash": "2af81f109a6c29f99921e3dec120f2812550696b9b8981f7e917d1214d64708f",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/2af81f109a6c29f99921e3dec120f2812550696b9b8981f7e917d1214d64708f"
+  },
+  {
+   "file_name": "assets/monstruos/Beholder.s.glb",
+   "file_hash": "4623c401881ceaac3371a955eea7702144ab4674c4579bca59bbed2111a00a38",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/4623c401881ceaac3371a955eea7702144ab4674c4579bca59bbed2111a00a38"
+  },
+  {
+   "file_name": "assets/monstruos/BishopKnight.s.glb",
+   "file_hash": "7951964be2c0cbca2052334c4a76b5d771da6d6d9fd6e879d5faac70fb09a93c",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/7951964be2c0cbca2052334c4a76b5d771da6d6d9fd6e879d5faac70fb09a93c"
+  },
+  {
+   "file_name": "assets/monstruos/BlackKnight.s.glb",
+   "file_hash": "6b18c1ab3d5c85bf2dd96e44e9d01c2b151a50ff4b715fd04c1e9cb0b23b463e",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/6b18c1ab3d5c85bf2dd96e44e9d01c2b151a50ff4b715fd04c1e9cb0b23b463e"
+  },
+  {
+   "file_name": "assets/monstruos/Cactus.s.glb",
+   "file_hash": "2e329ea905316723b9bc28f27c14bfdb2e54e623359c666811dbac9d724eb751",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/2e329ea905316723b9bc28f27c14bfdb2e54e623359c666811dbac9d724eb751"
+  },
+  {
+   "file_name": "assets/monstruos/ChestMonster.s.glb",
+   "file_hash": "5633da68be8a537eba5358cb1fb2213544ab87ec3c74b11816759cf1fa4688fa",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/5633da68be8a537eba5358cb1fb2213544ab87ec3c74b11816759cf1fa4688fa"
+  },
+  {
+   "file_name": "assets/monstruos/CrabMonster.s.glb",
+   "file_hash": "c754501697035bd330288dbaedf275d0d15af8936abdca41d18b140fa281252c",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/c754501697035bd330288dbaedf275d0d15af8936abdca41d18b140fa281252c"
+  },
+  {
+   "file_name": "assets/monstruos/Cyclops.s.glb",
+   "file_hash": "c95329817666c8715bdf1bcf3bc8695539fe4ccfcc63c84e02d5c299a38f5c8e",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/c95329817666c8715bdf1bcf3bc8695539fe4ccfcc63c84e02d5c299a38f5c8e"
+  },
+  {
+   "file_name": "assets/monstruos/DemonKing.s.glb",
+   "file_hash": "41da1bc519a7a4e2d4689f17b725c08a063ea2d912a4bc943d24ca023b64378e",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/41da1bc519a7a4e2d4689f17b725c08a063ea2d912a4bc943d24ca023b64378e"
+  },
+  {
+   "file_name": "assets/monstruos/Dragon.s.glb",
+   "file_hash": "f7879d8f1bd6eedc87641eb2ae07362c25a8ee801e11c420a63fefc2bc815109",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/f7879d8f1bd6eedc87641eb2ae07362c25a8ee801e11c420a63fefc2bc815109"
+  },
+  {
+   "file_name": "assets/monstruos/EvilMage.s.glb",
+   "file_hash": "6850ca9a2d4a1e35d3f72f26551b312171e32a932e7484ba6a7dd7280117cca5",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/6850ca9a2d4a1e35d3f72f26551b312171e32a932e7484ba6a7dd7280117cca5"
+  },
+  {
+   "file_name": "assets/monstruos/Fishman.s.glb",
+   "file_hash": "6ceaacade46d068bff34102d33b2479cf5d82ed49031479c568c1ea3840b79d3",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/6ceaacade46d068bff34102d33b2479cf5d82ed49031479c568c1ea3840b79d3"
+  },
+  {
+   "file_name": "assets/monstruos/FylingDemon.s.glb",
+   "file_hash": "100e9172328aa2393938779a85aecf00296610462e5cc6e41ff79b0e69c0d9a5",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/100e9172328aa2393938779a85aecf00296610462e5cc6e41ff79b0e69c0d9a5"
+  },
+  {
+   "file_name": "assets/monstruos/Golem.s.glb",
+   "file_hash": "789cd84c407fb4e0f9304b7fc0b4eb46f68fd1ad5ab70aced12e11d6bf405a31",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/789cd84c407fb4e0f9304b7fc0b4eb46f68fd1ad5ab70aced12e11d6bf405a31"
+  },
+  {
+   "file_name": "assets/monstruos/LizardWarrior.s.glb",
+   "file_hash": "98b70f993352e82c957e66fe0f8fa941ef6f736ba98e746a195dc02bc3a7fe31",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/98b70f993352e82c957e66fe0f8fa941ef6f736ba98e746a195dc02bc3a7fe31"
+  },
+  {
+   "file_name": "assets/monstruos/manifest.json",
+   "file_hash": "041e9fbc80a64972bbb38387fa201b23b67e9deed4deaee1d1a1ae5dd8e04b85",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/041e9fbc80a64972bbb38387fa201b23b67e9deed4deaee1d1a1ae5dd8e04b85"
+  },
+  {
+   "file_name": "assets/monstruos/MonsterPlant.s.glb",
+   "file_hash": "b7375827ab78b3e6d87358a01b09ba897a16dfc3cf3d56f0adf810a604bdf2a7",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/b7375827ab78b3e6d87358a01b09ba897a16dfc3cf3d56f0adf810a604bdf2a7"
+  },
+  {
+   "file_name": "assets/monstruos/Mushroom.s.glb",
+   "file_hash": "76dfb160c817ff382c9762d88260e984138b8129918b1c2dd472d0557ad6c0e5",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/76dfb160c817ff382c9762d88260e984138b8129918b1c2dd472d0557ad6c0e5"
+  },
+  {
+   "file_name": "assets/monstruos/NagaWizard.s.glb",
+   "file_hash": "d5d867f34e2efcd160a5a87644b01ab469cc6d87c8466706a37650afe27643d2",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/d5d867f34e2efcd160a5a87644b01ab469cc6d87c8466706a37650afe27643d2"
+  },
+  {
+   "file_name": "assets/monstruos/Orc.s.glb",
+   "file_hash": "8f24cd972edfcff5fa20620572dec5c7f574796337eaf9f7fd6b416ed9136751",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/8f24cd972edfcff5fa20620572dec5c7f574796337eaf9f7fd6b416ed9136751"
+  },
+  {
+   "file_name": "assets/monstruos/RatAssassin.s.glb",
+   "file_hash": "be205ff555d63503d07d66c4dabf3dc281e90603568ab62bede084d7e0db6e8c",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/be205ff555d63503d07d66c4dabf3dc281e90603568ab62bede084d7e0db6e8c"
+  },
+  {
+   "file_name": "assets/monstruos/Salamander.s.glb",
+   "file_hash": "d9d98be9d88c73c51cf5e391de001fd6d030ac451f42158146280bf3029d41af",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/d9d98be9d88c73c51cf5e391de001fd6d030ac451f42158146280bf3029d41af"
+  },
+  {
+   "file_name": "assets/monstruos/Skeleton.s.glb",
+   "file_hash": "5ac78000a777e2d2ce5c46686c0b009ab1866bb30e94366224b1c19b93fd32e4",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/5ac78000a777e2d2ce5c46686c0b009ab1866bb30e94366224b1c19b93fd32e4"
+  },
+  {
+   "file_name": "assets/monstruos/Slime.s.glb",
+   "file_hash": "f1d483cb91e9934268b28ce740abdbc10d37b499ace2b21be3990f19ea68ca2e",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/f1d483cb91e9934268b28ce740abdbc10d37b499ace2b21be3990f19ea68ca2e"
+  },
+  {
+   "file_name": "assets/monstruos/Specter.s.glb",
+   "file_hash": "57ca69b44a507b99582b6da345db76809b1beb70ce588d57203b3ce4f7005606",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/57ca69b44a507b99582b6da345db76809b1beb70ce588d57203b3ce4f7005606"
+  },
+  {
+   "file_name": "assets/monstruos/Spider.s.glb",
+   "file_hash": "8f9bb52d87d49dc42b272e2c8d99b9365a282ef5e63c688ea4ded30f4edb78d0",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/8f9bb52d87d49dc42b272e2c8d99b9365a282ef5e63c688ea4ded30f4edb78d0"
+  },
+  {
+   "file_name": "assets/monstruos/StingRay.s.glb",
+   "file_hash": "e535571b1eb199cf26c166745a1d58420cc48f5a5cf1b17e0623da3c66d58cee",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/e535571b1eb199cf26c166745a1d58420cc48f5a5cf1b17e0623da3c66d58cee"
+  },
+  {
+   "file_name": "assets/monstruos/tex/Albedo.png",
+   "file_hash": "fb7f594e0c9555e40a9e7641ee9f79ffeb7eca6269ce0466aa80aaa2cd885cf3",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/fb7f594e0c9555e40a9e7641ee9f79ffeb7eca6269ce0466aa80aaa2cd885cf3"
+  },
+  {
+   "file_name": "assets/monstruos/tex/Emission.png",
+   "file_hash": "deba3d8c0a71eba792b4c0c7b0fbda50e1ea869957b5a4e77daaca6da89c85b8",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/deba3d8c0a71eba792b4c0c7b0fbda50e1ea869957b5a4e77daaca6da89c85b8"
+  },
+  {
+   "file_name": "assets/monstruos/TurtleShell.s.glb",
+   "file_hash": "8caef4f21a67ea8375d799a0abc2012060334eec32bb7c0ac3dbba91f649691c",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/8caef4f21a67ea8375d799a0abc2012060334eec32bb7c0ac3dbba91f649691c"
+  },
+  {
+   "file_name": "assets/monstruos/Werewolf.s.glb",
+   "file_hash": "b5de325060711dd729f53d9fad60d54836b1825a1595d33d08fab395f992ac86",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/b5de325060711dd729f53d9fad60d54836b1825a1595d33d08fab395f992ac86"
+  },
+  {
+   "file_name": "assets/monstruos/WormMonster.s.glb",
+   "file_hash": "d9cbfeee3eca2a56ea278dce005477a8d67f37172e455457ddeb3c7b8bcbf3ed",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/d9cbfeee3eca2a56ea278dce005477a8d67f37172e455457ddeb3c7b8bcbf3ed"
+  },
+  {
+   "file_name": "assets/sfx/barril-explota-1.mp3",
+   "file_hash": "ac08d0657ca08ed699899fefe08245fb4656b0a6e24bd0e9fb3650d52332b13a",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/ac08d0657ca08ed699899fefe08245fb4656b0a6e24bd0e9fb3650d52332b13a"
+  },
+  {
+   "file_name": "assets/sfx/barril-explota-2.mp3",
+   "file_hash": "862fa74002ab5d9561cf9ef47b26a8a8b10ceb3525ce50bdbda5b0b2dff18fbc",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/862fa74002ab5d9561cf9ef47b26a8a8b10ceb3525ce50bdbda5b0b2dff18fbc"
+  },
+  {
+   "file_name": "assets/sfx/derrota-1.mp3",
+   "file_hash": "849020e1ce1b0044e7f3650fce7fd74d1930c9c8bcf94bbfcde0e17c63955be9",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/849020e1ce1b0044e7f3650fce7fd74d1930c9c8bcf94bbfcde0e17c63955be9"
+  },
+  {
+   "file_name": "assets/sfx/equipa-arma-1.mp3",
+   "file_hash": "5ee07c5fb97dba854e65e7069dae323be1fab038e46557609f84fe8fcf54e4b3",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/5ee07c5fb97dba854e65e7069dae323be1fab038e46557609f84fe8fcf54e4b3"
+  },
+  {
+   "file_name": "assets/sfx/flecha-clava-1.mp3",
+   "file_hash": "f07b82752f3702bfb8d3ee31953adc9b691bc634ff6b836a0a8ad9c282e20de1",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/f07b82752f3702bfb8d3ee31953adc9b691bc634ff6b836a0a8ad9c282e20de1"
+  },
+  {
+   "file_name": "assets/sfx/flecha-clava-2.mp3",
+   "file_hash": "cf595fceb05e81c4eb85d92413aa5f6dbc48bc896fa29cd49788a753a6f3b405",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/cf595fceb05e81c4eb85d92413aa5f6dbc48bc896fa29cd49788a753a6f3b405"
+  },
+  {
+   "file_name": "assets/sfx/flecha-silba-1.mp3",
+   "file_hash": "3459cfb1b30b51834c719b3f1dea9a16196e33b4f938d4eec9ff601a9cff1c71",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/3459cfb1b30b51834c719b3f1dea9a16196e33b4f938d4eec9ff601a9cff1c71"
+  },
+  {
+   "file_name": "assets/sfx/flecha-silba3-1.mp3",
+   "file_hash": "aca0f4ac474e5853e0e23effaf13f6defcf286a5015a92dfe048345434577200",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/aca0f4ac474e5853e0e23effaf13f6defcf286a5015a92dfe048345434577200"
+  },
+  {
+   "file_name": "assets/sfx/golpe-madera-1.mp3",
+   "file_hash": "681ba2762456ead30181c3f90e0efebc3ed98510b30f048c11ffb9f89e01b34a",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/681ba2762456ead30181c3f90e0efebc3ed98510b30f048c11ffb9f89e01b34a"
+  },
+  {
+   "file_name": "assets/sfx/golpe-madera-2.mp3",
+   "file_hash": "bcfedf2967d692b4cbeabe623c5b5a2d21a2021690e4f25c9827c356a0b98efd",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/bcfedf2967d692b4cbeabe623c5b5a2d21a2021690e4f25c9827c356a0b98efd"
+  },
+  {
+   "file_name": "assets/sfx/golpe-opaco-1.mp3",
+   "file_hash": "db06e30bc0369affe55c1d8ee0bfa5ff8172ef3781c62984d54b7c6303254451",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/db06e30bc0369affe55c1d8ee0bfa5ff8172ef3781c62984d54b7c6303254451"
+  },
+  {
+   "file_name": "assets/sfx/golpe-roca-1.mp3",
+   "file_hash": "03bd61e67ff0d37b8f042f1e94ded0f10b8255550c9376d24f702189c1cce5d4",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/03bd61e67ff0d37b8f042f1e94ded0f10b8255550c9376d24f702189c1cce5d4"
+  },
+  {
+   "file_name": "assets/sfx/muerte-propia-1.mp3",
+   "file_hash": "44c65d4ee39d67cc8573c626595d48cb30088488934c029c856b52d50f77bf6b",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/44c65d4ee39d67cc8573c626595d48cb30088488934c029c856b52d50f77bf6b"
+  },
+  {
+   "file_name": "assets/sfx/oro-coge-1.mp3",
+   "file_hash": "f0ffef8eddcc869ab4ac7bd0442234dba32177353203fd5702a7a8ddeb724d5e",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/f0ffef8eddcc869ab4ac7bd0442234dba32177353203fd5702a7a8ddeb724d5e"
+  },
+  {
+   "file_name": "assets/sfx/oro-punado-1.mp3",
+   "file_hash": "4d8d417caec27d9ef6fd7cdd338a13eb4dc9e632769446a33b4a71bd9606d501",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/4d8d417caec27d9ef6fd7cdd338a13eb4dc9e632769446a33b4a71bd9606d501"
+  },
+  {
+   "file_name": "assets/sfx/slime-muere-1.mp3",
+   "file_hash": "66cef1d89aab00235184ef9ddc73ef079ad6f4e9669cc2a4d71aa66e329c18b5",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/66cef1d89aab00235184ef9ddc73ef079ad6f4e9669cc2a4d71aa66e329c18b5"
+  },
+  {
+   "file_name": "assets/sfx/slime-muere-2.mp3",
+   "file_hash": "3b87ccbf7aac1a328c0bf31a9d83a2b10ba02c8abfb5f34420a5bb67f50bff13",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/3b87ccbf7aac1a328c0bf31a9d83a2b10ba02c8abfb5f34420a5bb67f50bff13"
+  },
+  {
+   "file_name": "assets/sfx/victoria-1.mp3",
+   "file_hash": "e315cbe1e624f289f97e8a766cefa314110e9df5a66a3055878cc7a4bb82730d",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/e315cbe1e624f289f97e8a766cefa314110e9df5a66a3055878cc7a4bb82730d"
+  },
+  {
+   "file_name": "assets/ui/logo.png",
+   "file_hash": "048f3545fc7b899c5ce71ec4fad13504cc02ddc1986ef160733d2e7a2ec87f1a",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/048f3545fc7b899c5ce71ec4fad13504cc02ddc1986ef160733d2e7a2ec87f1a"
+  },
+  {
+   "file_name": "index.html",
+   "file_hash": "5b4dab85c09409dac1e35e9bca3dc2baa98b77405b53521df0396d9bb6e0447e",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/5b4dab85c09409dac1e35e9bca3dc2baa98b77405b53521df0396d9bb6e0447e"
+  },
+  {
+   "file_name": "lib/addons/loaders/GLTFLoader.js",
+   "file_hash": "caba6c51cfd8c7d5313bd7705a54b76bc0a7199d9822ecc497c5311eaffe8e5e",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/caba6c51cfd8c7d5313bd7705a54b76bc0a7199d9822ecc497c5311eaffe8e5e"
+  },
+  {
+   "file_name": "lib/addons/utils/BufferGeometryUtils.js",
+   "file_hash": "cbcfe1864abedcc0122cb893373918fe14469491717a34ca6efcc38551805765",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/cbcfe1864abedcc0122cb893373918fe14469491717a34ca6efcc38551805765"
+  },
+  {
+   "file_name": "lib/addons/utils/SkeletonUtils.js",
+   "file_hash": "0761b1e003917b215d25dd81439d854b36034b5a57ce84c2cfe3b02428d7b253",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/0761b1e003917b215d25dd81439d854b36034b5a57ce84c2cfe3b02428d7b253"
+  },
+  {
+   "file_name": "lib/three.core.js",
+   "file_hash": "562b72799ef1145f77997ece49a34f578422873757b0a13e41d76dcbfb776f06",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/562b72799ef1145f77997ece49a34f578422873757b0a13e41d76dcbfb776f06"
+  },
+  {
+   "file_name": "lib/three.module.js",
+   "file_hash": "bc0d236927f5163414e7c59a5567257dfe925f1929ce0a151ac4185dc45ca5a2",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/bc0d236927f5163414e7c59a5567257dfe925f1929ce0a151ac4185dc45ca5a2"
+  },
+  {
+   "file_name": "puente/anuncios.js",
+   "file_hash": "e7feee1302c35745063fb4b39c9f626da10ad8ddd2656373dea07f8d08701d80",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/e7feee1302c35745063fb4b39c9f626da10ad8ddd2656373dea07f8d08701d80"
+  },
+  {
+   "file_name": "puente/config.js",
+   "file_hash": "d1b07b7eb53a03b961c122f1c2c255a9cf628f650da20ac1fefc7c04f216ab00",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/d1b07b7eb53a03b961c122f1c2c255a9cf628f650da20ac1fefc7c04f216ab00"
+  },
+  {
+   "file_name": "puente/ota.js",
+   "file_hash": "069f1555894a464a496b99eb69c1c461a4e2fb1b462f894c87b231ac90d9b58d",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/069f1555894a464a496b99eb69c1c461a4e2fb1b462f894c87b231ac90d9b58d"
+  },
+  {
+   "file_name": "puente/tienda.js",
+   "file_hash": "aa0067cb6fc7b89ffb0c7005b5617b7a15f8bc5b35c3a15390cabe82be62c914",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/aa0067cb6fc7b89ffb0c7005b5617b7a15f8bc5b35c3a15390cabe82be62c914"
+  },
+  {
+   "file_name": "src/anuncios.js",
+   "file_hash": "5ea0c9ca837d6188ed66edc164581dfc760205e96daae6f003ceb30f496d209b",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/5ea0c9ca837d6188ed66edc164581dfc760205e96daae6f003ceb30f496d209b"
+  },
+  {
+   "file_name": "src/arcos.js",
+   "file_hash": "6ee8df52047d978b8d4d75469c9c8401870a968ad4c62a05802f37b608d29229",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/6ee8df52047d978b8d4d75469c9c8401870a968ad4c62a05802f37b608d29229"
+  },
+  {
+   "file_name": "src/armas.js",
+   "file_hash": "b455fe90147618e48ba4655eac7c31989ba84b73cae7472d6f445456685adb0f",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/b455fe90147618e48ba4655eac7c31989ba84b73cae7472d6f445456685adb0f"
+  },
+  {
+   "file_name": "src/azar.js",
+   "file_hash": "9539dbd8cc721ed591d15aa137779a3fbcf462642cd606d7380f7c1a816728d0",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/9539dbd8cc721ed591d15aa137779a3fbcf462642cd606d7380f7c1a816728d0"
+  },
+  {
+   "file_name": "src/calibrado.js",
+   "file_hash": "ed458435457ac9c1941abbb1852c1ec90c77396e711349f024ca037ef08a5986",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/ed458435457ac9c1941abbb1852c1ec90c77396e711349f024ca037ef08a5986"
+  },
+  {
+   "file_name": "src/config.js",
+   "file_hash": "2d252d3f59e40979ce8e1ccf01ee19ad4079d3aed36152b7a614bd188413f166",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/2d252d3f59e40979ce8e1ccf01ee19ad4079d3aed36152b7a614bd188413f166"
+  },
+  {
+   "file_name": "src/diorama.js",
+   "file_hash": "b2fe5d16bab8e56bb006c674469ab6b9afd1058db9b0befd412e6a94ab3888bb",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/b2fe5d16bab8e56bb006c674469ab6b9afd1058db9b0befd412e6a94ab3888bb"
+  },
+  {
+   "file_name": "src/enemigos.js",
+   "file_hash": "09cac1398351687161717dbbc420e9954b5cc368e888d1a56e8c3b4d7c8e7a91",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/09cac1398351687161717dbbc420e9954b5cc368e888d1a56e8c3b4d7c8e7a91"
+  },
+  {
+   "file_name": "src/entrada.js",
+   "file_hash": "9bdac804398ee75b9f880d13b0ad3f0f5eb32bfd11fdf004baba22b7442c3026",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/9bdac804398ee75b9f880d13b0ad3f0f5eb32bfd11fdf004baba22b7442c3026"
+  },
+  {
+   "file_name": "src/equipo.js",
+   "file_hash": "7c995e928202d2a820074057586b9e6cfbe02f5ca2a15bc78dd71cd35ef9005d",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/7c995e928202d2a820074057586b9e6cfbe02f5ca2a15bc78dd71cd35ef9005d"
+  },
+  {
+   "file_name": "src/escena.js",
+   "file_hash": "3e0c15f8594eb2abd54ee58bef572fd8cb8ae1b52b2a469950a8ef5deb5acf26",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/3e0c15f8594eb2abd54ee58bef572fd8cb8ae1b52b2a469950a8ef5deb5acf26"
+  },
+  {
+   "file_name": "src/escuadron.js",
+   "file_hash": "f130c0595b8c103d92ac036975339eb46d5a516178e8ac3a0a157471e2e17249",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/f130c0595b8c103d92ac036975339eb46d5a516178e8ac3a0a157471e2e17249"
+  },
+  {
+   "file_name": "src/extras.js",
+   "file_hash": "7dabc6aaf70215fd44340f8ebdbee769094b59f8a64ec51a07db2b7474a224bc",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/7dabc6aaf70215fd44340f8ebdbee769094b59f8a64ec51a07db2b7474a224bc"
+  },
+  {
+   "file_name": "src/fx.js",
+   "file_hash": "b480051cc965bb664f6bf16136a0d2ab047d87ac7da3be5166b8416546c7e8e0",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/b480051cc965bb664f6bf16136a0d2ab047d87ac7da3be5166b8416546c7e8e0"
+  },
+  {
+   "file_name": "src/generador.js",
+   "file_hash": "0c79a858822d24296430adfeb0589cb462006cf418956d511b7a32830ab47ce2",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/0c79a858822d24296430adfeb0589cb462006cf418956d511b7a32830ab47ce2"
+  },
+  {
+   "file_name": "src/granpremio.js",
+   "file_hash": "84f0238cc4f33232b0ddcefb7211530c8d001c08995a051bdc73a4546477c29d",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/84f0238cc4f33232b0ddcefb7211530c8d001c08995a051bdc73a4546477c29d"
+  },
+  {
+   "file_name": "src/guardado.js",
+   "file_hash": "2f97ca5cbdaa320180d2cb91c1089839780f6b81b6167533ef6dc24ed27171e4",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/2f97ca5cbdaa320180d2cb91c1089839780f6b81b6167533ef6dc24ed27171e4"
+  },
+  {
+   "file_name": "src/hud.js",
+   "file_hash": "f60b41eb50c3e79d58869242c6aa44ea2f445b1424096f2ab1c00917d7588abb",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/f60b41eb50c3e79d58869242c6aa44ea2f445b1424096f2ab1c00917d7588abb"
+  },
+  {
+   "file_name": "src/iconos.js",
+   "file_hash": "7797f783760f24d885d82d242b35c6d96e34346830dab233f8985d4fb3d9a64d",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/7797f783760f24d885d82d242b35c6d96e34346830dab233f8985d4fb3d9a64d"
+  },
+  {
+   "file_name": "src/joyero.js",
+   "file_hash": "2d7654dad8732de2468361935fbb0577257a8ff7f897cbe1a5b4f24c037774f2",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/2d7654dad8732de2468361935fbb0577257a8ff7f897cbe1a5b4f24c037774f2"
+  },
+  {
+   "file_name": "src/juguete.js",
+   "file_hash": "36660e5b37ec612780a8d8d45471f1581acecf8bd2e652e91d3eb150f2074be5",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/36660e5b37ec612780a8d8d45471f1581acecf8bd2e652e91d3eb150f2074be5"
+  },
+  {
+   "file_name": "src/lod.js",
+   "file_hash": "bdb01c47a6901fce5918c2fc8785af81eed46ff91327358e0aefb72b37827820",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/bdb01c47a6901fce5918c2fc8785af81eed46ff91327358e0aefb72b37827820"
+  },
+  {
+   "file_name": "src/mejoras.js",
+   "file_hash": "20934fff68bdbcc341216d82f3a495d805934c34c7d34405cd2e9b8372890d02",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/20934fff68bdbcc341216d82f3a495d805934c34c7d34405cd2e9b8372890d02"
+  },
+  {
+   "file_name": "src/modelos.js",
+   "file_hash": "803a76cf66f4ac03298e48a4199ddd077dcc3136a7d1552279f00137d4d1dcd3",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/803a76cf66f4ac03298e48a4199ddd077dcc3136a7d1552279f00137d4d1dcd3"
+  },
+  {
+   "file_name": "src/niveles.js",
+   "file_hash": "dd44bc9eb80a56ed937d91a2f1659963dd20ebd6e15d44954edc4c5f632dd860",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/dd44bc9eb80a56ed937d91a2f1659963dd20ebd6e15d44954edc4c5f632dd860"
+  },
+  {
+   "file_name": "src/objetos.js",
+   "file_hash": "7a316f07143d804f8e444258162e62cb93c41c809cff29fa29ef3ea372b223f9",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/7a316f07143d804f8e444258162e62cb93c41c809cff29fa29ef3ea372b223f9"
+  },
+  {
+   "file_name": "src/pantallas.js",
+   "file_hash": "85efc87187f58c9e69cf3d6bbe87a528249265755384307a2e63d763c3ce16c1",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/85efc87187f58c9e69cf3d6bbe87a528249265755384307a2e63d763c3ce16c1"
+  },
+  {
+   "file_name": "src/particulas.js",
+   "file_hash": "2587f443899809be0feebf5f7a6b427d7408b9f3e968a81e75fd1ef185e7c7e6",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/2587f443899809be0feebf5f7a6b427d7408b9f3e968a81e75fd1ef185e7c7e6"
+  },
+  {
+   "file_name": "src/piloto.js",
+   "file_hash": "f7984e8dccc1f73f98ebe6a1ca576b47f5b5d19af54a4ef493dac36217dbdfd2",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/f7984e8dccc1f73f98ebe6a1ca576b47f5b5d19af54a4ef493dac36217dbdfd2"
+  },
+  {
+   "file_name": "src/portada.js",
+   "file_hash": "5b1a77e89aaf4fd929681a10a830d642a33a64908e480cc1097b78d138ec996f",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/5b1a77e89aaf4fd929681a10a830d642a33a64908e480cc1097b78d138ec996f"
+  },
+  {
+   "file_name": "src/principal.js",
+   "file_hash": "ebe2c31a51d6fc0513fc586ff0c47bd0f08504491ad83878a4f61e7c489b344a",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/ebe2c31a51d6fc0513fc586ff0c47bd0f08504491ad83878a4f61e7c489b344a"
+  },
+  {
+   "file_name": "src/proyectiles.js",
+   "file_hash": "bc13563495a59ce98f88f614a6873fc326c12c5410de4a93528fabc70be2a28b",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/bc13563495a59ce98f88f614a6873fc326c12c5410de4a93528fabc70be2a28b"
+  },
+  {
+   "file_name": "src/rangos.js",
+   "file_hash": "0cc01c6a4c559cb300ff828fea031e81c47d788434977cb6ed43aa891bfbd268",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/0cc01c6a4c559cb300ff828fea031e81c47d788434977cb6ed43aa891bfbd268"
+  },
+  {
+   "file_name": "src/recursos.js",
+   "file_hash": "a447e3599cbabdb2b03f7518ab92783bdd4cf79c802aeb0eb42907d1d89a1a14",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/a447e3599cbabdb2b03f7518ab92783bdd4cf79c802aeb0eb42907d1d89a1a14"
+  },
+  {
+   "file_name": "src/reglas.js",
+   "file_hash": "9f0030a7c8efcecd836ac4f775f8a7c7c6ee2215991be6c599a984583690ea55",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/9f0030a7c8efcecd836ac4f775f8a7c7c6ee2215991be6c599a984583690ea55"
+  },
+  {
+   "file_name": "src/rejilla.js",
+   "file_hash": "fc4f08014304157245ecc44e44f1c17845828524f6e68c6c2aaf1ad5a4760326",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/fc4f08014304157245ecc44e44f1c17845828524f6e68c6c2aaf1ad5a4760326"
+  },
+  {
+   "file_name": "src/revelado.js",
+   "file_hash": "b92658cd37a43dd658bdfa91bd93b1a1e5a541a96d3ab6d82db3196e205e55ee",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/b92658cd37a43dd658bdfa91bd93b1a1e5a541a96d3ab6d82db3196e205e55ee"
+  },
+  {
+   "file_name": "src/seguirfx.js",
+   "file_hash": "d11b8ca6d051f5a6490508a2dc9b1bd45bedc45ae6687e0042d7644ae95509cd",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/d11b8ca6d051f5a6490508a2dc9b1bd45bedc45ae6687e0042d7644ae95509cd"
+  },
+  {
+   "file_name": "src/simulacion.js",
+   "file_hash": "d9538c5c30d3fa32e2c647ba72f8cdf5edb06a4191497d4f168c79fa45f5080f",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/d9538c5c30d3fa32e2c647ba72f8cdf5edb06a4191497d4f168c79fa45f5080f"
+  },
+  {
+   "file_name": "src/sonido.js",
+   "file_hash": "362e30e103a08f61970c4e5185a0a0e324986761f0720d91b69f6ef5e1314ec7",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/362e30e103a08f61970c4e5185a0a0e324986761f0720d91b69f6ef5e1314ec7"
+  },
+  {
+   "file_name": "src/tacto.js",
+   "file_hash": "cefb96f8a0a2d917791e7f288f96f202ac6169091fdf64911855551a8c419d47",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/cefb96f8a0a2d917791e7f288f96f202ac6169091fdf64911855551a8c419d47"
+  },
+  {
+   "file_name": "src/textos.js",
+   "file_hash": "21aa0d3c37d28a78cedc155d8288580934c2a11955d985ef171444a03ca7636c",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/21aa0d3c37d28a78cedc155d8288580934c2a11955d985ef171444a03ca7636c"
+  },
+  {
+   "file_name": "src/textos_mas.js",
+   "file_hash": "9ae8c3e5044654aa69748f98f5dfe09f85766fce265cce2bf9b50302c36982de",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/9ae8c3e5044654aa69748f98f5dfe09f85766fce265cce2bf9b50302c36982de"
+  },
+  {
+   "file_name": "src/texturas.js",
+   "file_hash": "2622b0ea025eff9da1f07c6f274ed57ae9f01cfb38efafbadd2a6db13f2c88f2",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/2622b0ea025eff9da1f07c6f274ed57ae9f01cfb38efafbadd2a6db13f2c88f2"
+  },
+  {
+   "file_name": "src/vista.js",
+   "file_hash": "969258fcfb513c23146b734ce39c2014b2e7cce2649c8c2eafd9d3981430b78a",
+   "download_url": "https://shatusabe.github.io/arrow-legion/ota/f/969258fcfb513c23146b734ce39c2014b2e7cce2649c8c2eafd9d3981430b78a"
+  }
+ ]
+}

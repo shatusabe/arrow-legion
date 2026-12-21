@@ -1,0 +1,193 @@
+/* Acabado de personajes en Joyero y piezas de carril:
+   - matPersonaje(): material con textura, color saturado, borde de luz del bando (turquesa mío, coral
+     enemigo) y un brillo de gema del color de la especie. Calidad «alta»: MeshStandard con el envMap
+     compartido; «ligera»: bandas de juguete (MeshToon) con el mismo remate. Se guarda en caché.
+   - matArmadura(): oro pulido para campeones y leyendas (alta: MeshPhysical con clearcoat).
+   - gemas del jefe: una corona y un collar de cabujones que giran a su alrededor y se encienden al golpearlo.
+   - vestir(): un «cocido» igual que el original pero con otro material (modelos.js no se toca).
+   - geometrías redondeadas fundidas con color por vértice: flecha, cofre, rubíes, barril, moneda, esquirla. */
+import * as THREE from 'three';
+import { texBandas } from './texturas.js';
+import { Obra } from './diorama.js';
+import { joyas, geoCajaRedonda, geoCabujon } from './joyero.js';
+
+let _bandas = null;
+export function bandas() { if (!_bandas) _bandas = texBandas(); return _bandas; }
+
+/* canto = borde de luz del bando; gema = brillo por defecto si la especie no trae el suyo. */
+const BANDOS = {
+  mio:     { canto: 0x8FF6FF, fuerza: 0.6,  sat: 1.25, gema: 0xFFFFFF, fGema: 0.3 },
+  enemigo: { canto: 0xFF7F6A, fuerza: 0.7,  sat: 1.3,  gema: 0xFFC0B0, fGema: 0.3 },
+  oro:     { canto: 0xFFF3C4, fuerza: 0.7,  sat: 1.15, gema: 0xFFF3C4, fGema: 0.4 },
+};
+
+/* La gema de cada especie (jade, cuarzo rosa, amatista, rubí...). */
+const GEMAS = {
+  Slime: 0x4FF0B0, Mushroom: 0xFF6FA5, TurtleShell: 0x7CFF6B, Cyclops: 0xFFB000,
+  Spider: 0xB58CFF, Bat: 0x9A7BFF, MonsterPlant: 0x2FE08A, Orc: 0x7FE04A,
+  Cactus: 0x3FF0A0, Beholder: 0xFF5AD0, Golem: 0x6FD8FF,
+  Skeleton: 0xE8F4FF, Specter: 0x8FE8FF, BlackKnight: 0x8C5BFF,
+  Dragon: 0xFF7A3A, EvilMage: 0xD06AFF, DemonKing: 0xFF2A4A,
+};
+export function gemaDe(nombre) { return GEMAS[nombre] || 0; }
+
+/* Remate de shader común a todos los personajes (vale para Toon, Standard y Physical). */
+function rematar(m, B, gema, fGema) {
+  const uCanto = { value: new THREE.Color(B.canto).multiplyScalar(B.fuerza) }, uSat = { value: B.sat };
+  const uGema = { value: new THREE.Color(gema).multiplyScalar(fGema) };
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uCanto = uCanto;
+    sh.uniforms.uSat = uSat;
+    sh.uniforms.uGema = uGema;
+    sh.fragmentShader = 'uniform vec3 uCanto;\nuniform vec3 uGema;\nuniform float uSat;\n' + sh.fragmentShader.replace('#include <opaque_fragment>',
+      'float jCanto = 1.0 - clamp( dot( normalize( vViewPosition ), normal ), 0.0, 1.0 );\n'
+      + '\toutgoingLight = max( mix( vec3( dot( outgoingLight, vec3( 0.299, 0.587, 0.114 ) ) ), outgoingLight, uSat ), vec3( 0.0 ) );\n'
+      + '\toutgoingLight += uCanto * smoothstep( 0.45, 0.8, jCanto );\n'
+      + '\tfloat jLuz = smoothstep( 0.8, 0.97, dot( normal, normalize( vec3( -0.25, 0.75, 0.6 ) ) ) );\n'
+      + '\toutgoingLight += uGema * ( jLuz * 0.55 + jCanto * jCanto * 0.3 );\n'
+      + '\t#include <opaque_fragment>');
+  };
+  m.customProgramCacheKey = () => 'joya-personaje';
+  return m;
+}
+
+const cache = new Map();
+
+/* gema = color de la gema de la especie (0 = la del bando); id = para pedir un material propio (el jefe). */
+export function matPersonaje(map, bando = 'enemigo', { dobleCara = false, color = 0xffffff, emissive = 0x000000, gema = 0, id = '' } = {}) {
+  const alta = joyas.calidad === 'alta';
+  const clave = (map ? map.uuid : '-') + '|' + bando + '|' + (dobleCara ? 2 : 1) + '|' + color + '|' + emissive + '|' + gema + '|' + id + '|' + (alta ? 'a' : 'l');
+  if (cache.has(clave)) return cache.get(clave);
+  const B = BANDOS[bando] || BANDOS.enemigo;
+  const side = dobleCara ? THREE.DoubleSide : THREE.FrontSide;
+  const m = alta
+    ? new THREE.MeshStandardMaterial({ map: map || null, color, emissive, side, roughness: 0.38, metalness: 0.05, envMapIntensity: gema ? 0.75 : 0.5 })
+    : new THREE.MeshToonMaterial({ map: map || null, gradientMap: bandas(), color, emissive, side });
+  rematar(m, B, gema || B.gema, gema ? 0.5 : B.fGema);
+  cache.set(clave, m);
+  return m;
+}
+
+/* Armadura de oro pulido: 'campeon' (oro sobre su textura) o 'leyenda' (oro macizo). */
+export function matArmadura(map, rango = 'campeon') {
+  const alta = joyas.calidad === 'alta', leyenda = rango === 'leyenda';
+  const clave = 'arm|' + (map ? map.uuid : '-') + '|' + rango + '|' + (alta ? 'a' : 'l');
+  if (cache.has(clave)) return cache.get(clave);
+  const p = {
+    map: map || null, color: leyenda ? 0xFFD98A : 0xFFEBC2, metalness: leyenda ? 1 : 0.6, roughness: leyenda ? 0.2 : 0.3,
+    emissive: leyenda ? 0x3A2800 : 0x1A1200, envMapIntensity: 1.25,
+  };
+  const m = alta
+    ? new THREE.MeshPhysicalMaterial(Object.assign(p, { clearcoat: 1, clearcoatRoughness: 0.08 }))
+    : new THREE.MeshStandardMaterial(p);
+  rematar(m, leyenda ? BANDOS.oro : BANDOS.mio, 0xFFF3C4, leyenda ? 0.45 : 0.3);
+  cache.set(clave, m);
+  return m;
+}
+
+export function vestir(cocido, material) {
+  return { geos: cocido.geos, material, alto: cocido.alto, ancho: cocido.ancho, duracion: cocido.duracion };
+}
+
+/* Gemas del jefe, en unidades de su modelo: una gran gema sobre la cabeza y un collar de seis
+   cabujones a media altura. La malla gira sobre el eje y (la corona queda en el centro). */
+export function geoGemasJefe(alto, ancho) {
+  const o = new Obra(), COL = [0xFF2A4A, 0xFFB000, 0xFF5AD0];
+  const r = Math.max(ancho * 0.5, alto * 0.3), rg = alto * 0.06;
+  o.pon(new THREE.SphereGeometry(alto * 0.085, 10, 6).scale(1, 1.25, 1), 0xFF2A4A, 0, alto * 1.12, 0);
+  for (let k = 0; k < 6; k++) {
+    const a = k / 6 * Math.PI * 2;
+    o.pon(new THREE.SphereGeometry(rg, 8, 5).scale(1, 1.2, 0.8), COL[k % 3], Math.cos(a) * r, alto * (0.55 + (k % 2) * 0.12), Math.sin(a) * r, 0, -a);
+  }
+  return o.unir();
+}
+/* Material de esas gemas: se enciende (emissiveIntensity) con cada golpe. */
+export function matGemaJefe() {
+  return new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.08, metalness: 0.45, envMapIntensity: 2, emissive: 0xFF5A6A, emissiveIntensity: 0.12,
+  });
+}
+
+/* Mancha de sombra blanca (el color lo pone cada instancia): centro plano y borde suave. */
+export function texSombraJuguete() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+  gr.addColorStop(0, 'rgba(255,255,255,0.5)');
+  gr.addColorStop(0.62, 'rgba(255,255,255,0.5)');
+  gr.addColorStop(0.82, 'rgba(255,255,255,0.2)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/* Flecha de 1 × 1 × 1 (vuela hacia −z), toda redonda: astil cilíndrico, punta de gema ovalada y dos
+   plumas en cruz como pétalos. Astil gris y punta/plumas blancas: el color de cada instancia lo tiñe todo. */
+export function geoFlecha() {
+  const o = new Obra();
+  o.pon(new THREE.CylinderGeometry(0.2, 0.2, 0.62, 5, 1, true).rotateX(Math.PI / 2), 0xB8B8B8, 0, 0, 0.02);
+  o.pon(new THREE.SphereGeometry(0.5, 6, 3).scale(1.15, 1.15, 0.5), 0xFFFFFF, 0, 0, -0.29);
+  o.pon(new THREE.SphereGeometry(0.5, 4, 2).scale(1.15, 0.18, 0.32), 0xFFFFFF, 0, 0, 0.37);
+  o.pon(new THREE.SphereGeometry(0.5, 4, 2).scale(0.18, 1.15, 0.32), 0xFFFFFF, 0, 0, 0.37);
+  return o.unir();
+}
+
+/* Estrellita plana de cinco puntas (chispas). */
+export function geoEstrella() {
+  const f = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.42 : 0.9;
+    if (i) f.lineTo(Math.cos(a) * r, Math.sin(a) * r); else f.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  f.closePath();
+  return new THREE.ShapeGeometry(f);
+}
+
+/* Cofre de oro: cuerpo de cantos redondos, tapa en cúpula, cerco, flejes, patas de bola y el engaste
+   del rubí central. Una sola geometría (tonos de oro por vértice); el frente da a +z. */
+export function geoCofre() {
+  const o = new Obra(), ORO = 0xFFD27A, ORO_OSC = 0xE9A93A, ORO_CLARO = 0xFFE9A8;
+  o.pon(geoCajaRedonda(1.56, 0.84, 1.04, 0.16), ORO, 0, 0.46, 0);
+  o.pon(geoCajaRedonda(1.7, 0.16, 1.18, 0.08), ORO_OSC, 0, 0.86, 0);
+  o.pon(new THREE.SphereGeometry(0.5, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.58, 1.1, 1.06), ORO, 0, 0.88, 0);
+  for (const l of [-1, 1]) {
+    o.pon(geoCajaRedonda(0.22, 0.9, 1.1, 0.09), ORO_CLARO, l * 0.5, 0.46, 0);
+    for (const fz of [-1, 1]) o.bola(0.12, ORO_OSC, l * 0.62, 0.08, fz * 0.38);
+  }
+  o.pon(new THREE.TorusGeometry(0.24, 0.06, 6, 12), ORO_CLARO, 0, 0.5, 0.54);
+  return o.unir();
+}
+
+/* Rubíes del cofre (cabujones y perlas), en coordenadas del cofre. Malla aparte, con material de gema. */
+export function geoRubies() {
+  const o = new Obra(), B = 0xFFFFFF;
+  o.pon(geoCabujon(0.2, 0.6, 10, 4).rotateX(Math.PI / 2), B, 0, 0.5, 0.54);
+  for (const l of [-1, 1]) {
+    o.pon(new THREE.SphereGeometry(0.12, 8, 5), B, l * 0.42, 1.14, 0.37);
+    o.pon(geoCabujon(0.085, 0.6, 6, 3).rotateX(Math.PI / 2), B, l * 0.5, 0.26, 0.55);
+    o.pon(geoCabujon(0.085, 0.6, 6, 3).rotateX(Math.PI / 2), B, l * 0.5, 0.68, 0.55);
+  }
+  o.pon(new THREE.SphereGeometry(0.16, 8, 5).scale(1, 0.8, 1), B, 0, 1.43, 0);
+  return o.unir();
+}
+
+/* Barril panzudo torneado, con dos aros dorados, faja roja de peligro y mecha con llama de ámbar. */
+export function geoBarril() {
+  const o = new Obra(), V = (x, y) => new THREE.Vector2(x, y);
+  const perfil = [V(0, 0), V(0.38, 0), V(0.47, 0.05), V(0.58, 0.3), V(0.62, 0.55), V(0.58, 0.8), V(0.47, 1.05), V(0.38, 1.1), V(0, 1.1)];
+  o.pon(new THREE.LatheGeometry(perfil, 12), 0xC98B4E, 0, 0, 0);
+  o.pon(new THREE.TorusGeometry(0.585, 0.075, 5, 12).rotateX(Math.PI / 2).scale(1, 2.0, 1), 0xF03A2E, 0, 0.55, 0);
+  o.pon(new THREE.TorusGeometry(0.545, 0.05, 5, 12).rotateX(Math.PI / 2), 0xFFC53A, 0, 0.22, 0);
+  o.pon(new THREE.TorusGeometry(0.545, 0.05, 5, 12).rotateX(Math.PI / 2), 0xFFC53A, 0, 0.88, 0);
+  o.cil(0.04, 0.04, 0.26, 0x3B2314, 0.15, 1.08, 0, 5, true);
+  o.bola(0.12, 0xFFE45C, 0.15, 1.4, 0, 1.2, 6, 4);
+  return o.unir();
+}
+
+/* Moneda: lenteja de oro de canto redondo (pocas caras: siempre hay 120 instancias). */
+export function geoMoneda() { return new THREE.SphereGeometry(0.5, 7, 3).scale(1, 0.34, 1); }
+
+/* Esquirla de gema pulida (confeti y astillas). */
+export function geoChip() { return new THREE.SphereGeometry(0.5, 5, 2).scale(1, 0.55, 0.32); }

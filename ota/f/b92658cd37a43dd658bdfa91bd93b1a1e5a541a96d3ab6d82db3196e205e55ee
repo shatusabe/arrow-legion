@@ -1,0 +1,260 @@
+/* Revelado del arma conseguida: una capa 3D pequeña y propia que SOLO se dibuja mientras dura (~1,9 s),
+   encima de la partida y sin pararla. El arco aparece grande con un «pop», gira sobre sí mismo con
+   rayos de luz detrás, destellos en estrella y un aro de gemas y monedas alrededor; a los 1,5 s vuela
+   al indicador de arco del HUD, que cambia su icono al llegar. La placa «Gran Premio» con el nombre
+   la pone la vista (hud.premio) justo encima.
+   El mismo modelo se fotografía una vez (a una textura, con fondo transparente) para los iconos del
+   campamento, de la pantalla de victoria y del HUD (iconos.js).
+   Coste mientras dura: 8 llamadas y ~5.000 triángulos. */
+import * as THREE from 'three';
+import { ARCOS } from './arcos.js';
+import { joyas, Destellos, texDestello } from './joyero.js';
+import { construirArco } from './armas.js';
+import { iconosArco } from './iconos.js';
+import { tacto, COLORES } from './tacto.js';
+
+const DUR = 1.9, T_ENTRA = 0.28, T_VUELO = 1.5;
+const FOV = 30, DIST = 6;
+const MEDIA = Math.tan(FOV * Math.PI / 360) * DIST;   /* media altura visible en z = 0 */
+const Y0 = -0.3;        /* el arma se planta algo por debajo del centro: la placa va encima */
+const ESCALA = 1.15, N_ARO = 12;
+const BLANCO = new THREE.Color(0xffffff), C_ORO = new THREE.Color(0xFFE9A8), C_MONEDA = new THREE.Color(0xFFC53A);
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _e = new THREE.Euler(), _c = new THREE.Color();
+
+function texRayos() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.translate(128, 128);
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, 128);
+  gr.addColorStop(0, 'rgba(255,255,255,0.9)');
+  gr.addColorStop(0.3, 'rgba(255,255,255,0.45)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  for (let k = 0; k < 14; k++) {
+    const a = k / 14 * Math.PI * 2;
+    g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 128, a - 0.085, a + 0.085); g.closePath(); g.fill();
+  }
+  const h = g.createRadialGradient(0, 0, 0, 0, 0, 72);
+  h.addColorStop(0, 'rgba(255,255,255,0.75)');
+  h.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = h;
+  g.beginPath(); g.arc(0, 0, 72, 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function texVelo() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(10,4,30,0.85)');
+  gr.addColorStop(0.55, 'rgba(10,4,30,0.5)');
+  gr.addColorStop(1, 'rgba(10,4,30,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export class Revelado {
+  constructor(escena, marco) {
+    this.esc = escena;
+    this.marco = marco || document.getElementById('marco');
+    this.elArco = document.getElementById('h-arco');
+    this.img = null;
+    this.iconoHud = -1;
+    this.activo = false; this.t = 0; this.arco = 0;
+    this.dx = 0; this.dy = 0.7;
+    this.modelos = [];
+
+    const sc = this.sc = new THREE.Scene();
+    if (escena.entorno) { sc.environment = escena.entorno; sc.environmentIntensity = 1; }
+    sc.add(new THREE.HemisphereLight(0xffffff, 0x8a7a5a, 1.4));
+    const sol = new THREE.DirectionalLight(0xfff2d9, 2.2);
+    sol.position.set(-2, 4, 5);
+    sc.add(sol);
+    this.cam = new THREE.PerspectiveCamera(FOV, 9 / 16, 0.1, 40);
+    this.cam.position.set(0, 0, DIST);
+    this.cam.lookAt(0, 0, 0);
+
+    const plano = new THREE.PlaneGeometry(1, 1);
+    this.velo = new THREE.Mesh(plano, new THREE.MeshBasicMaterial({ map: texVelo(), transparent: true, depthWrite: false, fog: false }));
+    this.velo.renderOrder = 1;
+    this.rayos = new THREE.Mesh(plano, new THREE.MeshBasicMaterial({
+      map: texRayos(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    }));
+    this.rayos.renderOrder = 2;
+    this.pivote = new THREE.Group();
+    sc.add(this.velo, this.rayos, this.pivote);
+
+    /* Aro de gemas y monedas: una sola malla instanciada con color por instancia. */
+    this.aro = joyas.vestir(new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 10, 6).scale(1, 1, 0.6), joyas.mat('zafiro'), N_ARO), 'zafiro');
+    this.aro.frustumCulled = false;
+    this.aro.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let k = 0; k < N_ARO; k++) this.aro.setColorAt(k, C_MONEDA);
+    sc.add(this.aro);
+    this.destellos = new Destellos(16, texDestello(), sc);
+  }
+
+  modelo(i) {
+    if (!this.modelos[i]) {
+      this.modelos[i] = construirArco(i);
+      this.pivote.add(this.modelos[i]);
+    }
+    for (let k = 0; k < this.modelos.length; k++) if (this.modelos[k]) this.modelos[k].visible = k === i;
+    return this.modelos[i];
+  }
+
+  /* Fotografía cada arco a una textura (fondo transparente) y deja las imágenes en iconosArco. */
+  prepararIconos() {
+    const r = this.esc.renderer, T = 256, M = 128;
+    const rt = new THREE.WebGLRenderTarget(T, T);
+    const buf = new Uint8Array(T * T * 4);
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) lut[v] = Math.round(255 * Math.pow(v / 255, 1 / 2.2)); /* lineal → sRGB */
+    const c1 = document.createElement('canvas'); c1.width = c1.height = T;
+    const c2 = document.createElement('canvas'); c2.width = c2.height = M;
+    const g1 = c1.getContext('2d'), g2 = c2.getContext('2d'), img = g1.createImageData(T, T);
+    const color = new THREE.Color();
+    r.getClearColor(color);
+    const alfa = r.getClearAlpha();
+    this.velo.visible = this.rayos.visible = this.aro.visible = this.destellos.malla.visible = false;
+    this.cam.aspect = 1;
+    this.cam.updateProjectionMatrix();
+    try {
+      r.setClearColor(0x000000, 0);
+      for (let i = 0; i < ARCOS.length; i++) {
+        this.modelo(i);
+        this.pivote.position.set(0.12, 0, 0);
+        this.pivote.scale.setScalar(2.45);
+        this.pivote.rotation.set(0, 0.4, -0.6);
+        r.setRenderTarget(rt);
+        r.clear();
+        r.render(this.sc, this.cam);
+        r.readRenderTargetPixels(rt, 0, 0, T, T, buf);
+        const d = img.data;
+        for (let y = 0; y < T; y++) {
+          const o = (T - 1 - y) * T * 4, k = y * T * 4;   /* la lectura viene cabeza abajo */
+          for (let x = 0; x < T * 4; x += 4) {
+            d[k + x] = lut[buf[o + x]]; d[k + x + 1] = lut[buf[o + x + 1]]; d[k + x + 2] = lut[buf[o + x + 2]];
+            d[k + x + 3] = buf[o + x + 3];
+          }
+        }
+        g1.putImageData(img, 0, 0);
+        g2.clearRect(0, 0, M, M);
+        g2.drawImage(c1, 0, 0, M, M);   /* a mitad de tamaño: bordes suaves */
+        iconosArco[i] = c2.toDataURL('image/png');
+      }
+    } finally {
+      r.setRenderTarget(null);
+      r.setClearColor(color, alfa);
+      rt.dispose();
+      this.velo.visible = this.rayos.visible = this.aro.visible = this.destellos.malla.visible = true;
+      for (const m of this.modelos) if (m) m.visible = false;
+    }
+  }
+
+  /* Empieza el revelado del arco i. */
+  mostrar(i) {
+    i = Math.max(0, Math.min(ARCOS.length - 1, i | 0));
+    this.arco = i; this.t = 0; this.activo = true;
+    this.modelo(i);
+    const color = _c.setHex(ARCOS[i].color);
+    this.rayos.material.color.copy(color).lerp(BLANCO, 0.4);
+    for (let k = 0; k < N_ARO; k++) this.aro.setColorAt(k, k % 2 ? color : C_MONEDA);
+    if (this.aro.instanceColor) this.aro.instanceColor.needsUpdate = true;
+    /* destino del vuelo: el indicador de arco del HUD */
+    this.dx = 0; this.dy = 0.72;
+    try {
+      const m = this.marco.getBoundingClientRect(), r = this.elArco ? this.elArco.getBoundingClientRect() : null;
+      if (r && r.width && m.width && m.height) {
+        this.dx = ((r.left + 16 - m.left) / m.width) * 2 - 1;
+        this.dy = 1 - ((r.top + r.height / 2 - m.top) / m.height) * 2;
+      }
+    } catch (err) { /* se queda el destino por defecto */ }
+  }
+
+  cancelar() { this.activo = false; }
+
+  /* Icono del arma en el indicador del HUD. Mientras el arma nueva está en el aire, no cambia. */
+  hud(i, forzar) {
+    if (!forzar && (i === this.iconoHud || (this.activo && i === this.arco))) return;
+    this.iconoHud = i;
+    const el = this.elArco, url = iconosArco[i];
+    if (!el || !url) return;
+    if (!this.img) {
+      const svg = el.querySelector('svg');
+      if (svg) svg.style.display = 'none';
+      this.img = document.createElement('img');
+      this.img.alt = '';
+      this.img.style.cssText = 'display:block;flex:none;width:30px;height:30px;margin:-8px -2px -8px -5px;filter:drop-shadow(0 2px 0 #070B2A)';
+      el.insertBefore(this.img, el.firstChild);
+    }
+    this.img.src = url;
+    if (forzar) {
+      tacto.animar(el, 'bote', 360);
+      tacto.estallidoEn(el, COLORES.premio, 10, 1);
+    }
+  }
+
+  /* Dibuja la capa encima de lo ya pintado. Devuelve true si ha dibujado algo. */
+  dibujar(dt) {
+    if (!this.activo) return false;
+    this.t += dt;
+    const t = this.t;
+    if (t >= DUR) { this.activo = false; this.hud(this.arco, true); return false; }
+    const E = this.esc, cam = this.cam, r = E.renderer;
+    if (cam.aspect !== E.camara.aspect) { cam.aspect = E.camara.aspect; cam.updateProjectionMatrix(); }
+    const mw = MEDIA * cam.aspect;
+
+    let esc = 1, x = 0, y = Y0 + Math.sin(t * 3.1) * 0.04, luz = 1;
+    if (t < T_ENTRA) { const u = t / T_ENTRA; esc = u < 0.6 ? 1.25 * u / 0.6 : 1.25 - 0.25 * (u - 0.6) / 0.4; }
+    if (t > T_VUELO) {
+      const u = (t - T_VUELO) / (DUR - T_VUELO), w = u * u * (3 - 2 * u);
+      x = this.dx * mw * w;
+      y = y + (this.dy * MEDIA - y) * w + Math.sin(u * Math.PI) * 0.18;
+      esc = 1 - 0.87 * w;
+      luz = 1 - w;
+    }
+    this.pivote.position.set(x, y, 0);
+    this.pivote.scale.setScalar(ESCALA * esc);
+    this.pivote.rotation.set(Math.sin(t * 2.4) * 0.12, t * 5.2, -0.32);
+
+    this.velo.position.set(x, y, -1.2);
+    this.velo.scale.setScalar(4.4 * (0.3 + 0.7 * luz));
+    this.velo.material.opacity = 0.6 * luz * Math.min(1, t / 0.2);
+    this.rayos.position.set(x, y, -0.9);
+    this.rayos.scale.setScalar(3.7 * esc * (1 + 0.05 * Math.sin(t * 9)));
+    this.rayos.rotation.z = t * 0.8;
+    this.rayos.material.opacity = luz;
+
+    for (let k = 0; k < N_ARO; k++) {
+      const an = k / N_ARO * Math.PI * 2 + t * 1.7, rad = 0.86 * esc * Math.min(1, t / 0.2);
+      const tam = 0.13 * esc * (k % 2 ? 1 : 1.15) * luz;
+      _q.setFromEuler(_e.set(0, t * 4 + k, 0));
+      _m.compose(_p.set(x + Math.cos(an) * rad, y + Math.sin(an) * rad, 0.25 * Math.sin(an * 2 + t)), _q, _s.set(tam, tam, tam));
+      this.aro.setMatrixAt(k, _m);
+    }
+    this.aro.instanceMatrix.needsUpdate = true;
+
+    const D = this.destellos;
+    D.empezar(cam);
+    if (t < 0.4) D.poner(x, y, 0.9, 3.2 * (1 - t / 0.4), t * 6, BLANCO);
+    for (let k = 0; k < 9; k++) {
+      const d = Math.pow(Math.max(0, Math.sin(t * 5.5 + k * 1.7)), 6) * luz;
+      const an = k * 2.4, rad = (0.3 + 0.55 * ((k * 0.618) % 1)) * esc;
+      D.poner(x + Math.cos(an) * rad, y + Math.sin(an) * rad * 1.2, 0.8, (0.45 + 0.3 * (k % 3)) * d, t * 2 + k, k % 2 ? C_ORO : BLANCO);
+    }
+    D.acabar();
+
+    const ac = r.autoClear;
+    r.autoClear = false;
+    r.clearDepth();
+    r.render(this.sc, cam);
+    r.autoClear = ac;
+    return true;
+  }
+}

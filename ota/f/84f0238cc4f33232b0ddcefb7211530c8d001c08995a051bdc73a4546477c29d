@@ -1,0 +1,72 @@
+/* Tema «Gran Premio» reutilizable para pantallas y momentos de premio (solo DOM, sin three.js).
+   El aspecto vive en el CSS de index.html (.granpremio, .gp-luces, .gp-barrido, .gp-titulo, .gp-fondo,
+   .gp-rayos, .gp-lluvia). Aquí solo se colocan las bombillas alrededor de un marco y las estrellas
+   que caen; todo se anima con transform y opacity.
+   Uso: pon la clase `granpremio` al marco, mete dentro <i class="gp-luces"></i> y llama a bombillas(). */
+
+/* Punto a la distancia d recorriendo un rectángulo redondeado (w × h, radio r) desde arriba a la izquierda. */
+function punto(d, w, h, r) {
+  const a = w - 2 * r, b = h - 2 * r, q = Math.PI * r / 2;
+  let t;
+  if (d < a) return [r + d, 0];
+  d -= a;
+  if (d < q) { t = d / r; return [w - r + Math.sin(t) * r, r - Math.cos(t) * r]; }
+  d -= q;
+  if (d < b) return [w, r + d];
+  d -= b;
+  if (d < q) { t = d / r; return [w - r + Math.cos(t) * r, h - r + Math.sin(t) * r]; }
+  d -= q;
+  if (d < a) return [w - r - d, h];
+  d -= a;
+  if (d < q) { t = d / r; return [r - Math.sin(t) * r, h - r + Math.cos(t) * r]; }
+  d -= q;
+  if (d < b) return [0, h - r - d];
+  d -= b;
+  t = d / r;
+  return [r - Math.cos(t) * r, r - Math.sin(t) * r];
+}
+
+/* Llena `cont` (un .gp-luces ya visible) de bombillas que se encienden una tras otra y luego se
+   persiguen de tres en tres. paso = separación en px; radio = radio de las esquinas del recorrido. */
+export function bombillas(cont, { paso = 20, radio = 30 } = {}) {
+  if (!cont) return 0;
+  const w = cont.offsetWidth, h = cont.offsetHeight;
+  if (!w || !h) return 0;
+  const r = Math.max(1, Math.min(radio, w / 2, h / 2));
+  const largo = 2 * (w - 2 * r) + 2 * (h - 2 * r) + 2 * Math.PI * r;
+  let n = Math.max(6, Math.round(largo / paso));
+  n -= n % 3;
+  cont.textContent = '';
+  for (let i = 0; i < n; i++) {
+    const p = punto(i / n * largo, w, h, r), b = document.createElement('i');
+    b.className = 'gp-b';
+    b.style.left = (p[0] / w * 100).toFixed(2) + '%';
+    b.style.top = (p[1] / h * 100).toFixed(2) + '%';
+    const t0 = i * 0.022;
+    b.style.animationDelay = t0.toFixed(3) + 's,' + (t0 + 0.2 + (i % 3) * 0.3).toFixed(3) + 's';
+    cont.appendChild(b);
+  }
+  return n;
+}
+
+/* Estrellas que caen dentro de `cont` (un .gp-lluvia ya visible). */
+export function lluvia(cont, n = 14) {
+  if (!cont) return;
+  cont.textContent = '';
+  const alto = (cont.clientHeight || 700) + 70;
+  for (let i = 0; i < n; i++) {
+    const e = document.createElement('i');
+    e.textContent = i % 4 === 3 ? '✦' : '★';
+    e.style.left = (4 + Math.random() * 92).toFixed(1) + '%';
+    e.style.fontSize = (12 + Math.random() * 16).toFixed(0) + 'px';
+    e.style.setProperty('--cae', alto + 'px');
+    e.style.animationDuration = (2.4 + Math.random() * 2.2).toFixed(2) + 's';
+    e.style.animationDelay = (Math.random() * 2.6).toFixed(2) + 's';
+    cont.appendChild(e);
+  }
+}
+
+/* Vacía los contenedores de bombillas o de lluvia. */
+export function apagar(...conts) {
+  for (const c of conts) if (c) c.textContent = '';
+}

@@ -1,0 +1,98 @@
+/* Nivel de detalle lejano para los monstruos de horda.
+   Simplifica cada cuadro cocido agrupando vértices en una rejilla 3D (cada celda se queda con un solo
+   punto, la media de los suyos) y tirando los triángulos que se quedan sin área. Para no mezclar colores
+   del atlas, dentro de cada celda los vértices solo se funden si además caen en la misma casilla de UV:
+   cada triángulo sigue muestreando la misma zona de textura que el original.
+   La rejilla se afina hasta que el cuadro más caro no pasa de `objetivo` triángulos. */
+import * as THREE from 'three';
+
+const cache = new WeakMap();
+const K = 64, DESP = 20, UVQ = 32;
+const celdaEn = v => (v < 0 ? 0 : v > K - 1 ? K - 1 : v);
+
+function simplificar(geo, x0, y0, z0, celda) {
+  const pos = geo.attributes.position.array, uv = geo.attributes.uv.array;
+  const nv = pos.length / 3, inv = 1 / celda;
+  const celdaDe = new Int32Array(nv), nuevoDe = new Int32Array(nv);
+  const mapaCelda = new Map(), mapaVert = new Map();
+  const suma = [], vCelda = [], vUv = [];
+  for (let i = 0; i < nv; i++) {
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    const ix = celdaEn(Math.floor((x - x0) * inv) + DESP);
+    const iy = celdaEn(Math.floor((y - y0) * inv) + DESP);
+    const iz = celdaEn(Math.floor((z - z0) * inv) + DESP);
+    const clave = ix + iy * K + iz * K * K;
+    let c = mapaCelda.get(clave);
+    if (c === undefined) { c = suma.length / 4; mapaCelda.set(clave, c); suma.push(0, 0, 0, 0); }
+    suma[c * 4] += x; suma[c * 4 + 1] += y; suma[c * 4 + 2] += z; suma[c * 4 + 3]++;
+    celdaDe[i] = c;
+    const tu = uv[i * 2] || 0, tv = uv[i * 2 + 1] || 0;
+    const cu = ((Math.floor(tu * UVQ) % K) + K) % K, cv = ((Math.floor(tv * UVQ) % K) + K) % K;
+    const clave2 = c * 4096 + cu + cv * K;
+    let v = mapaVert.get(clave2);
+    if (v === undefined) { v = vCelda.length; mapaVert.set(clave2, v); vCelda.push(c); vUv.push(tu, tv); }
+    nuevoDe[i] = v;
+  }
+  const nc = suma.length / 4, vistos = new Set(), ind = [];
+  const idx = geo.index ? geo.index.array : null, nt = idx ? idx.length : nv;
+  for (let t = 0; t + 2 < nt; t += 3) {
+    const a = idx ? idx[t] : t, b = idx ? idx[t + 1] : t + 1, c = idx ? idx[t + 2] : t + 2;
+    const ca = celdaDe[a], cb = celdaDe[b], cc = celdaDe[c];
+    if (ca === cb || cb === cc || ca === cc) continue;
+    /* paredes finas que se aplastan dan triángulos repetidos: se queda uno (el material es de doble cara) */
+    const lo = Math.min(ca, cb, cc), hi = Math.max(ca, cb, cc), me = ca + cb + cc - lo - hi;
+    const clave = (lo * nc + me) * nc + hi;
+    if (vistos.has(clave)) continue;
+    vistos.add(clave);
+    ind.push(nuevoDe[a], nuevoDe[b], nuevoDe[c]);
+  }
+  const n2 = vCelda.length, p2 = new Float32Array(n2 * 3);
+  for (let v = 0; v < n2; v++) {
+    const c = vCelda[v] * 4, n = suma[c + 3] || 1;
+    p2[v * 3] = suma[c] / n; p2[v * 3 + 1] = suma[c + 1] / n; p2[v * 3 + 2] = suma[c + 2] / n;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(p2, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(vUv, 2));
+  g.setIndex(ind);
+  g.computeVertexNormals();
+  return { geo: g, tris: ind.length / 3 };
+}
+
+/* Devuelve un «cocido» equivalente ({geos, material, alto, ancho, duracion, tris}) con `cuadros`
+   geometrías simplificadas, listo para una Horda. Se guarda en caché por modelo. */
+export function cocerLejano(cocido, { cuadros = 4, objetivo = 220 } = {}) {
+  if (cache.has(cocido)) return cache.get(cocido);
+  const n = cocido.geos.length, m = Math.max(1, Math.min(cuadros, n));
+  const origen = [];
+  for (let k = 0; k < m; k++) origen.push(cocido.geos[Math.floor(k * n / m)]);
+
+  const p = origen[0].attributes.position.array;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < p.length; i += 3) {
+    if (p[i] < x0) x0 = p[i];
+    if (p[i] > x1) x1 = p[i];
+    if (p[i + 1] < y0) y0 = p[i + 1];
+    if (p[i + 1] > y1) y1 = p[i + 1];
+    if (p[i + 2] < z0) z0 = p[i + 2];
+    if (p[i + 2] > z1) z1 = p[i + 2];
+  }
+  const dim = Math.max(x1 - x0, y1 - y0, z1 - z0, 0.1);
+
+  let mejor = null, tris = 0;
+  for (let g = 9; g >= 3; g--) {
+    const res = origen.map(geo => simplificar(geo, x0, y0, z0, dim / g));
+    if (mejor) for (const r of mejor) r.geo.dispose();
+    mejor = res;
+    tris = 0;
+    for (const r of res) tris = Math.max(tris, r.tris);
+    if (tris <= objetivo) break;
+  }
+  const material = cocido.material.clone();
+  material.side = THREE.DoubleSide;
+  const lejano = {
+    geos: mejor.map(r => r.geo), material, alto: cocido.alto, ancho: cocido.ancho, duracion: cocido.duracion, tris,
+  };
+  cache.set(cocido, lejano);
+  return lejano;
+}

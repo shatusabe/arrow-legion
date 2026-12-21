@@ -1,0 +1,102 @@
+/* Tabla de niveles y biomas: datos, no código. La curva de poder E(d) manda sobre todas las cifras.
+   Diez niveles, dos por bioma: el segundo de cada par usa una VARIANTE (BIOMAS[clave].base = bioma del
+   que hereda portal, diorama y motivo del suelo; solo cambian color, luz y lista de atrezzo).
+   Regla de curva: el nivel L da por supuesto un escuadrón con L−1 compras de cada mejora básica. */
+import { LARGO_TRAMO, limitar } from './config.js';
+import { CALIBRADO } from './calibrado.js';
+
+/* Valores de partida sin mejoras permanentes. */
+export const BASE = { tropas: 4, dano: 1, cadencia: 1.5 };
+
+/* Distancia a la que empieza el primer tramo: lo justo para que TODO nazca tras la boca del portal
+   (la primera puerta está a 62 m en el instante 0 y llega al escuadrón hacia el segundo 10). */
+export const INICIO_NIVEL = 59;
+
+/* Altura a la que flotan los monstruos voladores (el modelo cocido tiene los «pies» en y = 0). */
+export const ALTURA_VUELO = { Bat: 0.55, Dragon: 0.7, Beholder: 0.35, Specter: 0.12, BattleBee: 0.45, StingRay: 0.5 };
+
+const B = {
+  pradera:  { cielo: 0x9FD8F0, suelo: ['#8FD05A', '#7CC24B'], calzada: ['#F1DDB0', '#DDBF85'], linea: '#C9A66B', borde: 0xFFF8E7, luz: 1.6, sol: 2.0,
+              atrezzo: [['tree', 3.0], ['plant', 1.5], ['stones', 1.6]] },
+  bosque:   { cielo: 0x8FD4C0, suelo: ['#57AE5C', '#45994F'], calzada: ['#D8B987', '#BF9C68'], linea: '#A6814F', borde: 0xEFD772, luz: 1.5, sol: 1.9,
+              atrezzo: [['tree-high', 3.6], ['tree', 3.0], ['plant', 1.6]] },
+  desierto: { cielo: 0xF8DFA8, suelo: ['#EBC68F', '#DDB377'], calzada: ['#FBEBC4', '#EAD29E'], linea: '#D2B47A', borde: 0xC6A636, luz: 1.7, sol: 2.1,
+              atrezzo: [['rocks-high', 2.6], ['rocks-low', 2.2], ['stones', 1.8]] },
+  cripta:   { cielo: 0x6E6AA8, suelo: ['#6A6F96', '#5A5F86'], calzada: ['#B9BAD6', '#9C9DBC'], linea: '#8485A8', borde: 0xEFD772, luz: 1.5, sol: 1.7,
+              atrezzo: [['rocks-high', 2.8], ['stones', 1.8], ['flag', 2.4]] },
+  trono:    { cielo: 0xB8506E, suelo: ['#8A4560', '#783A54'], calzada: ['#F2D27A', '#D9B455'], linea: '#B8923A', borde: 0xF03A2E, luz: 1.6, sol: 1.9,
+              atrezzo: [['flag', 2.6], ['rocks-low', 2.2], ['tent', 2.6]] },
+};
+
+/* Variantes: cieloAlto, luzColor (color de la luz de cielo) y cristal (calzada) son opcionales. */
+export const BIOMAS = {
+  ...B,
+  pradera_ocaso:  { ...B.pradera, base: 'pradera', cielo: 0xFFB98A, cieloAlto: 0x7A5CC8, suelo: ['#9CBF4E', '#86AC40'], luz: 1.35, sol: 2.1, luzColor: 0xFFD9B8,
+                    cristal: ['#F6D8C4', '#E2AE96', '#C9963A'], atrezzo: [['tree', 3.0], ['fence', 1.4], ['patch-grass', 1.6]] },
+  bosque_setas:   { ...B.bosque, base: 'bosque', cielo: 0xB79AD8, cieloAlto: 0x5A3FA8, suelo: ['#5E9E8A', '#4C8A78'], luz: 1.45, sol: 1.7, luzColor: 0xE8D0FF,
+                    cristal: ['#E0CCF0', '#B79AD8', '#B8922E'], atrezzo: [['tree-high', 3.6], ['plant', 1.6], ['stones', 1.4]] },
+  desierto_noche: { ...B.desierto, base: 'desierto', cielo: 0x3A4A8C, cieloAlto: 0x101840, suelo: ['#8E88B0', '#7C76A0'], luz: 1.25, sol: 1.2, luzColor: 0xA8B8FF,
+                    cristal: ['#C8CCF0', '#8E96D0', '#B8A050'], atrezzo: [['rocks-high', 2.6], ['tent', 2.4], ['stones', 1.8]] },
+  cripta_hielo:   { ...B.cripta, base: 'cripta', cielo: 0xA8D8F0, cieloAlto: 0x4A7AC8, suelo: ['#B8D4E8', '#A0C0DA'], luz: 1.7, sol: 1.8, luzColor: 0xD8F0FF,
+                    cristal: ['#E8F6FF', '#B0D8F0', '#C9A23A'], atrezzo: [['rocks-low', 2.2], ['stones', 1.8], ['flag', 2.4]] },
+  trono_fragua:   { ...B.trono, base: 'trono', cielo: 0xE06A3A, cieloAlto: 0x3A0A1A, suelo: ['#5A2A30', '#4A2028'], luz: 1.4, sol: 2.0, luzColor: 0xFFC8A0,
+                    cristal: ['#F8C89A', '#E08A5A', '#C9962E'], atrezzo: [['flag', 2.6], ['rocks-high', 2.6], ['target', 1.6]] },
+};
+
+/* Piezas de tramo que puede sacar cada nivel (el barril se estrena en el 2; élites y horda doble, en el 3). */
+const P1 = ['horda'], P2 = ['horda', 'barril'], P3 = ['horda', 'barril', 'doble', 'elite'];
+
+/* estreno   = novedad del nivel (clave que leerá la ronda 2; hoy solo fuerza 'barril' y 'elite' temprano).
+   elite     = modelos cocidos como élite; si hay minijefe, su modelo va EL ÚLTIMO y no sale de élite normal.
+   minijefes = fracciones del recorrido en las que baja; minijefe = {modelo, nombre, carril}.
+   crece     = poderFin / poder0. Ningún modelo se usa a la vez de élite y de jefe (comparten GLB).
+   NIVEL 9 (escalón gradual): con crece 120 la curva iba muy por debajo de lo que el escuadrón gana solo
+   con puertas y cofres, así que quien rompía el primer cofre de arco (d ≈ 150) ya no tenía rival y quien
+   no, moría contra el capitán del tramo 10. Ahora: curva más empinada (crece 360: tras el primer arco el
+   escuadrón va ~2-2,7× por encima, no 10×), capitanes en los tramos 11 y 19 (0,42 y 0,73) para que los
+   cuatro arcos lleguen repartidos (cofre 3, capitán 11, cofre 15, capitán 19) y sin puertas ×2 (ver
+   VIVAS en reglas.js), que doblaban la tropa de golpe y hacían el resultado todo o nada. */
+const FICHAS = [
+  { id: 1, nombre: 'Pradera Verde', bioma: 'pradera', estreno: 'basico', horda: ['Slime', 'Mushroom'], elite: [],
+    minijefes: [], minijefe: null, jefe: 'Cyclops', jefeNombre: 'Cíclope', tramos: 18, crece: 70, cofresArco: 2, patrones: P1, semilla: 11011 },
+  { id: 2, nombre: 'Ocaso Dorado', bioma: 'pradera_ocaso', estreno: 'barril', horda: ['Mushroom', 'TurtleShell'], elite: [],
+    minijefes: [], minijefe: null, jefe: 'Orc', jefeNombre: 'Orco', tramos: 18, crece: 70, cofresArco: 2, patrones: P2, semilla: 22022 },
+  { id: 3, nombre: 'Bosque Viejo', bioma: 'bosque', estreno: 'elite', horda: ['Spider', 'Bat'], elite: ['ChestMonster', 'BattleBee'],
+    minijefes: [0.5], minijefe: { modelo: 'BattleBee', nombre: 'Abeja Reina', carril: 1 },
+    jefe: 'MonsterPlant', jefeNombre: 'Planta Tragona', tramos: 20, crece: 80, cofresArco: 2, patrones: P3, semilla: 33033 },
+  { id: 4, nombre: 'Setas Gigantes', bioma: 'bosque_setas', estreno: 'x2', horda: ['Mushroom', 'Spider'], elite: ['ChestMonster', 'Beholder'],
+    minijefes: [], minijefe: null, jefe: 'Golem', jefeNombre: 'Gólem', tramos: 20, crece: 80, cofresArco: 3, patrones: P3, semilla: 44044 },
+  { id: 5, nombre: 'Dunas Rojas', bioma: 'desierto', estreno: 'corren', horda: ['Spider', 'TurtleShell'], elite: ['Cactus', 'Beholder', 'CrabMonster'],
+    minijefes: [0.5], minijefe: { modelo: 'CrabMonster', nombre: 'Cangrejo Gigante', carril: 0 },
+    jefe: 'LizardWarrior', jefeNombre: 'Hombre Lagarto', tramos: 22, crece: 90, cofresArco: 3, patrones: P3, semilla: 55055 },
+  { id: 6, nombre: 'Noche de Dunas', bioma: 'desierto_noche', estreno: 'coraza', horda: ['TurtleShell', 'Bat'], elite: ['Cactus', 'Salamander', 'RatAssassin'],
+    minijefes: [0.5], minijefe: { modelo: 'RatAssassin', nombre: 'Rata Asesina', carril: 2 },
+    jefe: 'WormMonster', jefeNombre: 'Gusano', tramos: 22, crece: 90, cofresArco: 3, patrones: P3, semilla: 66066 },
+  { id: 7, nombre: 'Cripta Olvidada', bioma: 'cripta', estreno: 'menos', horda: ['Bat', 'Slime'], elite: ['Skeleton', 'Specter', 'BishopKnight'],
+    minijefes: [0.5], minijefe: { modelo: 'BishopKnight', nombre: 'Caballero Obispo', carril: 1 },
+    jefe: 'BlackKnight', jefeNombre: 'Caballero Negro', tramos: 24, crece: 100, cofresArco: 3, patrones: P3, semilla: 77077 },
+  { id: 8, nombre: 'Cripta Helada', bioma: 'cripta_hielo', estreno: 'zigzag', horda: ['Bat', 'Spider'], elite: ['Skeleton', 'Specter', 'Fishman'],
+    minijefes: [0.5], minijefe: { modelo: 'Fishman', nombre: 'Tritón Helado', carril: 0 },
+    jefe: 'Werewolf', jefeNombre: 'Lobo', tramos: 24, crece: 100, cofresArco: 3, patrones: P3, semilla: 88088 },
+  { id: 9, nombre: 'Patio del Trono', bioma: 'trono', estreno: 'parte', horda: ['Slime', 'Mushroom'], elite: ['EvilMage', 'StingRay', 'FylingDemon'],
+    minijefes: [0.42, 0.73], minijefe: { modelo: 'FylingDemon', nombre: 'Demonio Alado', carril: 1 },
+    jefe: 'Dragon', jefeNombre: 'Dragón', tramos: 26, crece: 360, cofresArco: 2, patrones: P3, semilla: 99099 },
+  { id: 10, nombre: 'Salón del Trono', bioma: 'trono_fragua', estreno: 'fases', horda: ['Mushroom', 'Bat'], elite: ['EvilMage', 'Salamander', 'NagaWizard'],
+    minijefes: [0.5], minijefe: { modelo: 'NagaWizard', nombre: 'Naga Hechicera', carril: 2 },
+    jefe: 'DemonKing', jefeNombre: 'Rey Demonio', tramos: 26, crece: 140, cofresArco: 3, patrones: P3, semilla: 101010 },
+];
+
+/* ref = escuadrón con L−1 compras de tropas, daño y cadencia (mismas fórmulas que guardado.inicialDesde).
+   poder0/poderFin = extremos de la curva; dureza y oroNivel vienen de calibrado.js. */
+export const NIVELES = FICHAS.map(f => {
+  const n = f.id - 1, cal = CALIBRADO[f.id] || {};
+  const ref = { tropas: BASE.tropas + n, dano: BASE.dano * (1 + 0.15 * n), cadencia: BASE.cadencia * (1 + 0.1 * n) };
+  const poder0 = Math.round(ref.tropas * ref.dano * ref.cadencia * 0.67 * 10) / 10;
+  return { ...f, ref, poder0, poderFin: Math.round(poder0 * f.crece), dureza: cal.dureza || 1, oroNivel: cal.oroNivel || 1 };
+});
+
+/* Poder esperado (arqueros × daño por flecha × flechas por segundo) a la distancia d, ya con la dureza. */
+export function poderEsperado(nivel, d) {
+  const t = limitar((d - INICIO_NIVEL) / (nivel.tramos * LARGO_TRAMO), 0, 1);
+  return nivel.poder0 * Math.pow(nivel.poderFin / nivel.poder0, t) * (nivel.dureza || 1);
+}

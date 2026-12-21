@@ -1,0 +1,64 @@
+/* Puente de la app con la tienda (capa de la app, no del juego: el juego sigue en out/juego).
+   preparar.mjs lo copia a www/puente/ y lo enlaza al final de index.html.
+
+   Aviso oficial de valoración (Google Play In-App Review / Apple SKStoreReviewController):
+   - Se pide tras GANAR por primera vez los niveles de NIVELES_PIDE, con la pantalla de victoria ya a la vista.
+   - Nunca se ofrece nada a cambio (las dos tiendas lo prohíben) y nunca a mitad de partida.
+   - Cada nivel de la lista, una sola vez, y al menos DIAS_ENTRE días entre dos peticiones.
+   - La tienda decide si de verdad lo enseña (tiene su propio cupo) y no dice si se valoró.
+   Lee solo window.__juego (fase, nivel), el gancho estable que publica el juego. En la web no hace nada. */
+(function () {
+  'use strict';
+  var NIVELES_PIDE = [3, 6, 10];
+  var DIAS_ENTRE = 3;
+  var ESPERA_MS = 2600;               /* deja que suba el oro y se vea la victoria */
+  var CLAVE = 'ud-app-valoracion';    /* distinta de la partida guardada del juego */
+  var PRUEBA = 'ud-valoracion-prueba'; /* '1' = también el nivel 1 y sin espera de días (solo para probar) */
+
+  var cap = window.Capacitor;
+  if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
+  var plugin = (cap.registerPlugin && cap.registerPlugin('InAppReview')) || (cap.Plugins && cap.Plugins.InAppReview);
+  if (!plugin) return;
+
+  function leer() {
+    try { return JSON.parse(localStorage.getItem(CLAVE)) || { hechos: [], ultima: 0 }; }
+    catch (e) { return { hechos: [], ultima: 0 }; }
+  }
+  function guardar(d) { try { localStorage.setItem(CLAVE, JSON.stringify(d)); } catch (e) { /* sin espacio: da igual */ } }
+  function enPrueba() { try { return localStorage.getItem(PRUEBA) === '1'; } catch (e) { return false; } }
+
+  function tocaPedir(nivel) {
+    var lista = enPrueba() ? [1].concat(NIVELES_PIDE) : NIVELES_PIDE;
+    if (lista.indexOf(nivel) < 0) return false;
+    var d = leer();
+    if (d.hechos.indexOf(nivel) >= 0) return false;
+    if (!enPrueba() && Date.now() - d.ultima < DIAS_ENTRE * 86400000) return false;
+    return true;
+  }
+
+  function pedir(nivel) {
+    var j = window.__juego;
+    if (!j || j.fase !== 'victoria') return;   /* ya se fue de la pantalla de victoria */
+    var d = leer();
+    d.hechos.push(nivel);
+    d.ultima = Date.now();
+    guardar(d);
+    console.log('[valoracion] pido valoración tras ganar el nivel ' + nivel);
+    Promise.resolve(plugin.requestReview()).then(function () {
+      console.log('[valoracion] la tienda ha respondido');
+    }, function (err) {
+      console.warn('[valoracion] no se pudo pedir', err && err.message);
+    });
+  }
+
+  var faseAntes = null;
+  setInterval(function () {
+    var j = window.__juego;
+    if (!j) return;
+    if (j.fase === 'victoria' && faseAntes !== 'victoria' && (!j.auto || enPrueba())) {
+      var nivel = j.nivel | 0;
+      if (tocaPedir(nivel)) setTimeout(function () { pedir(nivel); }, ESPERA_MS);
+    }
+    faseAntes = j.fase;
+  }, 400);
+})();

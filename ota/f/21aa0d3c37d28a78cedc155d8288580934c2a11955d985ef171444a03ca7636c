@@ -1,0 +1,528 @@
+/* Textos del juego en 8 idiomas. Sin three.js y sin dependencias; la simulación NO importa este módulo.
+   - t(clave, vars): texto del idioma actual con sustitución de {n}, {nombre}... Si falta la clave cae
+     al inglés y, si tampoco, al español. Plurales: si no existe `clave` y vars.n es un número, se busca
+     `clave#one`, `clave#few`, `clave#many`... (categorías de Intl.PluralRules) y, si no, `clave#other`.
+   - traducir(texto): la simulación y la vista siguen escribiendo en español (nombres de arcos, jefes,
+     carteles, «+3 arqueros»...). El HUD pasa esos textos por aquí: se busca la frase española en el
+     diccionario `es` (o encaja en un patrón) y se devuelve la del idioma actual. Lo que no se conoce
+     sale tal cual.
+   - aplicarDom(): rellena los elementos con data-txt="clave" (y aria-label/title con data-txt-aria).
+   - encajar()/encajarTodo(): reduce la letra de los rótulos de una línea marcados con data-enc para
+     que no se salgan de su hueco (alemán, polaco...).
+   - Idioma: ?idioma=xx (no se guarda) → localStorage → navigator.languages → inglés.
+   Cada idioma es un objeto plano {clave: 'texto'}: es y en están aquí; pt, fr, de, it, tr y pl viven
+   en ./textos_mas.js. Lo que falte en un idioma cae al inglés clave a clave. */
+import { PT, FR, DE, IT, TR, PL } from './textos_mas.js';
+
+const CLAVE = 'alvicio-ultima-defensa-idioma';
+
+export const IDIOMAS = [
+  { id: 'en', nombre: 'English' }, { id: 'es', nombre: 'Español' },
+  { id: 'pt', nombre: 'Português' }, { id: 'fr', nombre: 'Français' },
+  { id: 'de', nombre: 'Deutsch' }, { id: 'it', nombre: 'Italiano' },
+  { id: 'tr', nombre: 'Türkçe' }, { id: 'pl', nombre: 'Polski' },
+];
+
+const ES = {
+  'marca.cinta': 'EJÉRCITO ARQUERO',
+  'carga.cargando': 'Cargando…',
+  'carga.preparando': 'Preparando…',
+  'carga.listo': '¡Listo!',
+  'carga.fallo': 'No se pudo cargar: {error} · Toca para volver',
+  'tutorial.arrastra': 'ARRASTRA',
+  'tutorial.cofre': '¡Rómpelo a tiempo!',
+  'si': 'Sí',
+  'no': 'No',
+  'volver': 'Volver',
+  'privacidad': 'Privacidad',
+  'idioma.titulo': 'Idioma',
+  'sonido.aria': 'Sonido',
+  'pausa.aria': 'Pausa',
+  'pausa.titulo': 'PAUSA',
+  'pausa.continuar': 'Continuar',
+  'pausa.reiniciar': 'Reiniciar nivel',
+  'pausa.menu': 'Menú',
+  'pausa.sonidoSi': 'Sonido: sí',
+  'pausa.sonidoNo': 'Sonido: no',
+  'pausa.calidadAlta': 'Calidad: alta',
+  'pausa.calidadLigera': 'Calidad: ligera',
+  'pausa.salir': '¿Salir al menú?',
+  'pausa.reiniciarP': '¿Reiniciar el nivel?',
+  'pausa.aviso': 'Perderás el oro de esta partida',
+  'seguir.titulo': '¿Seguir?',
+  'seguir.vuelvesA': 'Vuelves con',
+  'seguir.vuelvesB': '',
+  'seguir.boton': 'Seguir',
+  'seguir.aria': 'Seguir ▶',
+  'seguir.no': 'No, gracias',
+  'seguir.vuelta': '¡De vuelta!',
+  'seguir.segunda': 'Segunda oportunidad',
+  'menu.jugar': 'JUGAR',
+  'menu.campamento': 'Campamento',
+  'menu.mapa': 'Mapa',
+  'menu.nivel': 'Nivel {n} · {nombre}',
+  'tienda.jugar': 'Jugar · {n}',
+  'tienda.max': 'MÁX',
+  'tienda.nv': 'Nv {n}/{max}',
+  'tienda.ahora': 'Ahora',
+  'tienda.despues': 'Después',
+  'mejora.tropas': 'Arqueros',
+  'mejora.dano': 'Daño',
+  'mejora.cadencia': 'Cadencia',
+  'mejora.oro': 'Oro por baja',
+  'mejora.arco': 'Arco inicial',
+  'mejora.tropas.valor': '{n} arqueros',
+  'mejora.dano.valor': '+{n} % daño',
+  'mejora.cadencia.valor': '+{n} % cadencia',
+  'mejora.oro.valor': '+{n} % oro',
+  'mejora.tropas.previa': 'Empiezas con {tropa}',
+  'mejora.dano.previa': 'Cada flecha pega ×{x}',
+  'mejora.cadencia.previa': '{x} flechas por segundo y arquero',
+  'mejora.oro.previa': 'Cada baja da ×{x} de oro',
+  'tiro.0': 'flecha de madera',
+  'tiro.1': 'daño ×2 · estela de hojas',
+  'tiro.2': 'daño ×3 · perfora 1 · deja un rayo',
+  'tiro.3': 'daño ×4,5 · perfora 2 · ráfaga en abanico',
+  'tiro.4': 'daño ×5 · doble flecha · lluvia dorada',
+  'rango.recluta': 'Recluta',
+  'rango.veterano': 'Veterano',
+  'rango.campeon': 'Campeón',
+  'rango.leyenda': 'Leyenda',
+  'rango.recluta.n#one': '{n} recluta',
+  'rango.recluta.n#other': '{n} reclutas',
+  'rango.veterano.n#one': '{n} veterano',
+  'rango.veterano.n#other': '{n} veteranos',
+  'rango.campeon.n#one': '{n} campeón',
+  'rango.campeon.n#other': '{n} campeones',
+  'rango.leyenda.n#one': '{n} leyenda',
+  'rango.leyenda.n#other': '{n} leyendas',
+  'rango.nadie': 'nadie',
+  'rango.roto': '¡{nombre} roto!',
+  'lista.coma': '{a}, {b}',
+  'lista.y': '{a} y {b}',
+  'ascenso': 'Ascenso',
+  'exclama': '¡{nombre}!',
+  'arco.nuevo': '¡Arco nuevo!',
+  'arco.rama': 'Arco de rama',
+  'arco.caza': 'Arco de caza',
+  'arco.largo': 'Arco largo',
+  'arco.elfico': 'Arco élfico',
+  'arco.alba': 'Arco del alba',
+  'arco.conseguido': '¡{nombre} conseguido!',
+  'premio.cadencia': '+20% cadencia',
+  'premio.dano': '+25% daño',
+  'premio.arqueros': '+{n} arqueros',
+  'premio.oro': '+{n} oro',
+  'cofre.perdido': '¡Perdido!',
+  'capitan.aviso': '¡CAPITÁN!',
+  'capitan.botin': '¡Botín del capitán!',
+  'hud.capitan': '¡Capitán! {nombre}',
+  'hud.oleada': '{nombre} · Oleada {n} %',
+  'hud.jefe': '{nombre} · ¡Jefe!',
+  'jefe.fase': 'Fase {n}',
+  'regla.barril': '¡REVIENTA!',
+  'regla.x2': '¡×2!',
+  'regla.corren': '¡CORREN!',
+  'regla.coraza': '¡CORAZA!',
+  'regla.menos': '¡CUIDADO!',
+  'regla.zigzag': '¡ZIGZAG!',
+  'regla.parte': '¡SE PARTE!',
+  'regla.fases': '¡RUGE!',
+  'regla.elite': 'Élite',
+  'nivel.1': 'Pradera Verde',
+  'nivel.2': 'Ocaso Dorado',
+  'nivel.3': 'Bosque Viejo',
+  'nivel.4': 'Setas Gigantes',
+  'nivel.5': 'Dunas Rojas',
+  'nivel.6': 'Noche de Dunas',
+  'nivel.7': 'Cripta Olvidada',
+  'nivel.8': 'Cripta Helada',
+  'nivel.9': 'Patio del Trono',
+  'nivel.10': 'Salón del Trono',
+  'bioma.pradera': 'Pradera',
+  'bioma.bosque': 'Bosque',
+  'bioma.desierto': 'Desierto',
+  'bioma.cripta': 'Cripta',
+  'bioma.trono': 'Trono',
+  'jefe.Cyclops': 'Cíclope',
+  'jefe.Orc': 'Orco',
+  'jefe.MonsterPlant': 'Planta Tragona',
+  'jefe.Golem': 'Gólem',
+  'jefe.LizardWarrior': 'Hombre Lagarto',
+  'jefe.WormMonster': 'Gusano',
+  'jefe.BlackKnight': 'Caballero Negro',
+  'jefe.Werewolf': 'Lobo',
+  'jefe.Dragon': 'Dragón',
+  'jefe.DemonKing': 'Rey Demonio',
+  'capitan.BattleBee': 'Abeja Reina',
+  'capitan.CrabMonster': 'Cangrejo Gigante',
+  'capitan.RatAssassin': 'Rata Asesina',
+  'capitan.BishopKnight': 'Caballero Obispo',
+  'capitan.Fishman': 'Tritón Helado',
+  'capitan.FylingDemon': 'Demonio Alado',
+  'capitan.NagaWizard': 'Naga Hechicera',
+  'elite.ChestMonster': 'Cofre Mordedor',
+  'elite.Beholder': 'Ojo Tirano',
+  'elite.Cactus': 'Cactus',
+  'elite.Salamander': 'Salamandra',
+  'elite.Skeleton': 'Esqueleto',
+  'elite.Specter': 'Espectro',
+  'elite.EvilMage': 'Mago Oscuro',
+  'elite.StingRay': 'Mantarraya',
+  'mapa.jefe': 'Jefe: {nombre}',
+  'mapa.capitan': 'Capitán: {nombre}',
+  'mapa.bloqueado': 'Bloqueado · supera el nivel {n}',
+  'fin.victoria': '¡VICTORIA!',
+  'fin.derrota': 'DERROTA',
+  'fin.bajas#one': '{n} baja · Oro total: {oro}',
+  'fin.bajas#other': '{n} bajas · Oro total: {oro}',
+  'fin.siguiente': 'Siguiente nivel',
+  'fin.repetir': 'Repetir',
+  'fin.reintentar': 'Reintentar',
+  'fin.pista3': '¡Escuadrón de leyenda!',
+  'fin.pista2': 'Acaba con una leyenda para la 3.ª estrella',
+  'fin.pista1': 'Acaba con un campeón para la 2.ª estrella',
+  'fin.derrotado': '{nombre} derrotado',
+  'fin.quedaba': 'Al {nombre} le quedaba un {n} % de vida',
+  'fin.oleada': 'Oleada resistida: {n} %',
+  'fin.x2': 'Doblar oro ▶',
+};
+
+const EN = {
+  'marca.cinta': 'ARCHER ARMY',
+  'carga.cargando': 'Loading…',
+  'carga.preparando': 'Getting ready…',
+  'carga.listo': 'Ready!',
+  'carga.fallo': 'Could not load: {error} · Tap to go back',
+  'tutorial.arrastra': 'DRAG',
+  'tutorial.cofre': 'Break it in time!',
+  'si': 'Yes',
+  'no': 'No',
+  'volver': 'Back',
+  'privacidad': 'Privacy',
+  'idioma.titulo': 'Language',
+  'sonido.aria': 'Sound',
+  'pausa.aria': 'Pause',
+  'pausa.titulo': 'PAUSED',
+  'pausa.continuar': 'Resume',
+  'pausa.reiniciar': 'Restart level',
+  'pausa.menu': 'Menu',
+  'pausa.sonidoSi': 'Sound: on',
+  'pausa.sonidoNo': 'Sound: off',
+  'pausa.calidadAlta': 'Quality: high',
+  'pausa.calidadLigera': 'Quality: light',
+  'pausa.salir': 'Quit to menu?',
+  'pausa.reiniciarP': 'Restart the level?',
+  'pausa.aviso': 'You will lose the gold from this run',
+  'seguir.titulo': 'Continue?',
+  'seguir.vuelvesA': 'Come back with',
+  'seguir.vuelvesB': '',
+  'seguir.boton': 'Continue',
+  'seguir.aria': 'Continue ▶',
+  'seguir.no': 'No, thanks',
+  'seguir.vuelta': 'You are back!',
+  'seguir.segunda': 'Second chance',
+  'menu.jugar': 'PLAY',
+  'menu.campamento': 'Camp',
+  'menu.mapa': 'Map',
+  'menu.nivel': 'Level {n} · {nombre}',
+  'tienda.jugar': 'Play · {n}',
+  'tienda.max': 'MAX',
+  'tienda.nv': 'Lv {n}/{max}',
+  'tienda.ahora': 'Now',
+  'tienda.despues': 'Next',
+  'mejora.tropas': 'Archers',
+  'mejora.dano': 'Damage',
+  'mejora.cadencia': 'Fire rate',
+  'mejora.oro': 'Gold per kill',
+  'mejora.arco': 'Starting bow',
+  'mejora.tropas.valor': '{n} archers',
+  'mejora.dano.valor': '+{n}% damage',
+  'mejora.cadencia.valor': '+{n}% fire rate',
+  'mejora.oro.valor': '+{n}% gold',
+  'mejora.tropas.previa': 'You start with {tropa}',
+  'mejora.dano.previa': 'Each arrow hits ×{x}',
+  'mejora.cadencia.previa': '{x} arrows per second per archer',
+  'mejora.oro.previa': 'Each kill gives ×{x} gold',
+  'tiro.0': 'wooden arrow',
+  'tiro.1': 'damage ×2 · leaf trail',
+  'tiro.2': 'damage ×3 · pierces 1 · leaves a bolt',
+  'tiro.3': 'damage ×4.5 · pierces 2 · fan burst',
+  'tiro.4': 'damage ×5 · double arrow · golden rain',
+  'rango.recluta': 'Recruit',
+  'rango.veterano': 'Veteran',
+  'rango.campeon': 'Champion',
+  'rango.leyenda': 'Legend',
+  'rango.recluta.n#one': '{n} recruit',
+  'rango.recluta.n#other': '{n} recruits',
+  'rango.veterano.n#one': '{n} veteran',
+  'rango.veterano.n#other': '{n} veterans',
+  'rango.campeon.n#one': '{n} champion',
+  'rango.campeon.n#other': '{n} champions',
+  'rango.leyenda.n#one': '{n} legend',
+  'rango.leyenda.n#other': '{n} legends',
+  'rango.nadie': 'nobody',
+  'rango.roto': '{nombre} lost!',
+  'lista.coma': '{a}, {b}',
+  'lista.y': '{a} and {b}',
+  'ascenso': 'Promotion',
+  'exclama': '{nombre}!',
+  'arco.nuevo': 'New bow!',
+  'arco.rama': 'Twig Bow',
+  'arco.caza': 'Hunting Bow',
+  'arco.largo': 'Longbow',
+  'arco.elfico': 'Elven Bow',
+  'arco.alba': 'Dawn Bow',
+  'arco.conseguido': '{nombre} unlocked!',
+  'premio.cadencia': '+20% fire rate',
+  'premio.dano': '+25% damage',
+  'premio.arqueros': '+{n} archers',
+  'premio.oro': '+{n} gold',
+  'cofre.perdido': 'Missed!',
+  'capitan.aviso': 'CAPTAIN!',
+  'capitan.botin': 'Captain loot!',
+  'hud.capitan': 'Captain! {nombre}',
+  'hud.oleada': '{nombre} · Wave {n}%',
+  'hud.jefe': '{nombre} · Boss!',
+  'jefe.fase': 'Phase {n}',
+  'regla.barril': 'BOOM!',
+  'regla.x2': '×2!',
+  'regla.corren': 'THEY RUN!',
+  'regla.coraza': 'ARMOR!',
+  'regla.menos': 'WATCH OUT!',
+  'regla.zigzag': 'ZIGZAG!',
+  'regla.parte': 'IT SPLITS!',
+  'regla.fases': 'ROAR!',
+  'regla.elite': 'Elite',
+  'nivel.1': 'Green Meadow',
+  'nivel.2': 'Golden Dusk',
+  'nivel.3': 'Old Forest',
+  'nivel.4': 'Giant Mushrooms',
+  'nivel.5': 'Red Dunes',
+  'nivel.6': 'Dune Night',
+  'nivel.7': 'Forgotten Crypt',
+  'nivel.8': 'Frozen Crypt',
+  'nivel.9': 'Throne Courtyard',
+  'nivel.10': 'Throne Hall',
+  'bioma.pradera': 'Meadow',
+  'bioma.bosque': 'Forest',
+  'bioma.desierto': 'Desert',
+  'bioma.cripta': 'Crypt',
+  'bioma.trono': 'Throne',
+  'jefe.Cyclops': 'Cyclops',
+  'jefe.Orc': 'Orc',
+  'jefe.MonsterPlant': 'Gobbler Plant',
+  'jefe.Golem': 'Golem',
+  'jefe.LizardWarrior': 'Lizardman',
+  'jefe.WormMonster': 'Worm',
+  'jefe.BlackKnight': 'Black Knight',
+  'jefe.Werewolf': 'Werewolf',
+  'jefe.Dragon': 'Dragon',
+  'jefe.DemonKing': 'Demon King',
+  'capitan.BattleBee': 'Queen Bee',
+  'capitan.CrabMonster': 'Giant Crab',
+  'capitan.RatAssassin': 'Rat Assassin',
+  'capitan.BishopKnight': 'Bishop Knight',
+  'capitan.Fishman': 'Frozen Merman',
+  'capitan.FylingDemon': 'Winged Demon',
+  'capitan.NagaWizard': 'Naga Sorceress',
+  'elite.ChestMonster': 'Biting Chest',
+  'elite.Beholder': 'Tyrant Eye',
+  'elite.Cactus': 'Cactus',
+  'elite.Salamander': 'Salamander',
+  'elite.Skeleton': 'Skeleton',
+  'elite.Specter': 'Specter',
+  'elite.EvilMage': 'Dark Mage',
+  'elite.StingRay': 'Stingray',
+  'mapa.jefe': 'Boss: {nombre}',
+  'mapa.capitan': 'Captain: {nombre}',
+  'mapa.bloqueado': 'Locked · beat level {n}',
+  'fin.victoria': 'VICTORY!',
+  'fin.derrota': 'DEFEAT',
+  'fin.bajas#one': '{n} kill · Total gold: {oro}',
+  'fin.bajas#other': '{n} kills · Total gold: {oro}',
+  'fin.siguiente': 'Next level',
+  'fin.repetir': 'Replay',
+  'fin.reintentar': 'Retry',
+  'fin.pista3': 'Legendary squad!',
+  'fin.pista2': 'Finish with a legend for the 3rd star',
+  'fin.pista1': 'Finish with a champion for the 2nd star',
+  'fin.derrotado': '{nombre} defeated',
+  'fin.quedaba': '{nombre} had {n}% health left',
+  'fin.oleada': 'Wave survived: {n}%',
+  'fin.x2': 'Double gold ▶',
+};
+
+const TEXTOS = { es: ES, en: EN, pt: PT, fr: FR, de: DE, it: IT, tr: TR, pl: PL };
+
+function vale(c) { return typeof c === 'string' && Object.prototype.hasOwnProperty.call(TEXTOS, c.toLowerCase()); }
+
+function detectar() {
+  try {
+    const p = new URLSearchParams(location.search).get('idioma');
+    if (vale(p)) return p.toLowerCase();
+  } catch (e) { /* sin location */ }
+  try {
+    const g = localStorage.getItem(CLAVE);
+    if (vale(g)) return g.toLowerCase();
+  } catch (e) { /* sin almacenamiento */ }
+  try {
+    const lista = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+    for (const x of lista) {
+      const c = String(x || '').toLowerCase().split(/[-_]/)[0];
+      if (vale(c)) return c;
+    }
+  } catch (e) { /* sin navigator */ }
+  return 'en';
+}
+
+let actual = detectar();
+const oyentes = [];
+const reglasPlural = {};
+const cache = new Map();
+
+export function idioma() { return actual; }
+export function nombreIdioma(id) {
+  const i = IDIOMAS.find(x => x.id === (id || actual));
+  return i ? i.nombre : (id || actual);
+}
+/* Separador decimal del idioma actual. */
+export function coma() { return actual === 'en' ? '.' : ','; }
+export function num(v, decimales = 0) { return v.toFixed(decimales).replace('.', coma()); }
+
+function categoria(lang, n) {
+  try {
+    if (!reglasPlural[lang]) reglasPlural[lang] = new Intl.PluralRules(lang);
+    return reglasPlural[lang].select(n);
+  } catch (e) { return n === 1 ? 'one' : 'other'; }
+}
+
+function busca(lang, clave, vars) {
+  const d = TEXTOS[lang];
+  if (!d) return undefined;
+  if (d[clave] !== undefined) return d[clave];
+  if (vars && typeof vars.n === 'number') {
+    const a = d[clave + '#' + categoria(lang, vars.n)];
+    if (a !== undefined) return a;
+    return d[clave + '#other'];
+  }
+  return undefined;
+}
+
+export function t(clave, vars) {
+  let s = busca(actual, clave, vars);
+  if (s === undefined && actual !== 'en') s = busca('en', clave, vars);
+  if (s === undefined && actual !== 'es') s = busca('es', clave, vars);
+  if (s === undefined) return clave;
+  if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
+  return s;
+}
+
+/* ---------- De la frase española (simulación y vista) al idioma actual ---------- */
+const INVERSO = new Map();
+for (const k in ES) {
+  const v = ES[k];
+  if (!v || k.indexOf('#') >= 0 || v.indexOf('{') >= 0) continue;
+  if (!INVERSO.has(v)) INVERSO.set(v, k);
+}
+const PATRONES = [
+  [/^\+(\d+) arqueros$/, m => t('premio.arqueros', { n: m[1] })],
+  [/^\+(\d+) oro$/, m => t('premio.oro', { n: m[1] })],
+  [/^Fase (\d+)$/, m => t('jefe.fase', { n: m[1] })],
+  [/^¡(.+) roto!$/, m => t('rango.roto', { nombre: traducir(m[1]) })],
+  [/^¡(.+)!$/, m => t('exclama', { nombre: traducir(m[1]) })],
+];
+const CON_LETRAS = /[A-Za-zÀ-ÿ¡¿]/;
+
+export function traducir(texto) {
+  if (typeof texto !== 'string' || !texto || !CON_LETRAS.test(texto)) return texto;
+  const hecho = cache.get(texto);
+  if (hecho !== undefined) return hecho;
+  let r = texto;
+  const k = INVERSO.get(texto);
+  if (k) r = t(k);
+  else {
+    for (const [re, fn] of PATRONES) {
+      const m = re.exec(texto);
+      if (m) { r = fn(m); break; }
+    }
+  }
+  if (cache.size > 300) cache.clear();
+  cache.set(texto, r);
+  return r;
+}
+
+/* ---------- DOM ---------- */
+const px = v => parseFloat(v) || 0;
+
+/* Reduce la letra de `el` (una línea) hasta que quepa. Con `tope` se compara su ancho real con ese
+   hueco (botones que crecen con el texto); sin él, su contenido con su propia caja. */
+export function encajar(el, tope) {
+  if (!el || !el.getClientRects || !el.getClientRects().length) return;
+  el.style.fontSize = '';
+  for (let i = 0; i < 4; i++) {
+    const cabe = tope || el.clientWidth, ocupa = tope ? el.offsetWidth : el.scrollWidth;
+    if (!cabe || ocupa <= cabe + 1) return;
+    const fs = px(getComputedStyle(el).fontSize) || 16;
+    const nuevo = Math.max(9, Math.floor(fs * cabe / ocupa * 0.97));
+    if (nuevo >= fs) return;
+    el.style.fontSize = nuevo + 'px';
+  }
+}
+
+function hueco(el) {
+  const p = el.parentNode;
+  if (!p || !p.clientWidth) return 0;
+  const cp = getComputedStyle(p), ce = getComputedStyle(el);
+  return p.clientWidth - px(cp.paddingLeft) - px(cp.paddingRight) - px(ce.marginLeft) - px(ce.marginRight) - px(el.getAttribute('data-enc'));
+}
+
+/* Ajusta todos los rótulos [data-enc] visibles dentro de `raiz` al ancho libre de su padre
+   (el valor de data-enc son píxeles de margen extra). */
+export function encajarTodo(raiz) {
+  if (typeof document === 'undefined') return;
+  const r = raiz || document;
+  if (!r.querySelectorAll) return;
+  for (const el of r.querySelectorAll('[data-enc]')) {
+    if (!el.getClientRects().length) continue;
+    const h = hueco(el);
+    if (h > 0) encajar(el, h);
+  }
+}
+
+export function aplicarDom(raiz) {
+  if (typeof document === 'undefined') return;
+  const r = raiz || document;
+  for (const el of r.querySelectorAll('[data-txt]')) el.textContent = t(el.getAttribute('data-txt'));
+  for (const el of r.querySelectorAll('[data-txt-aria]')) {
+    const s = t(el.getAttribute('data-txt-aria'));
+    el.setAttribute('aria-label', s);
+    if (el.hasAttribute('title')) el.setAttribute('title', s);
+  }
+  encajarTodo(r);
+}
+
+/* fn(idioma) se llama cada vez que cambia el idioma (después de repintar el DOM marcado). */
+export function alCambiarIdioma(fn) { if (typeof fn === 'function') oyentes.push(fn); }
+
+export function ponerIdioma(c, guardar = true) {
+  if (!vale(c)) return actual;
+  c = c.toLowerCase();
+  if (guardar) { try { localStorage.setItem(CLAVE, c); } catch (e) { /* nada */ } }
+  if (c === actual) return actual;
+  actual = c;
+  cache.clear();
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = actual;
+    aplicarDom();
+  }
+  for (const fn of oyentes) { try { fn(actual); } catch (e) { /* un oyente que falla no para a los demás */ } }
+  return actual;
+}
+
+if (typeof document !== 'undefined') {
+  document.documentElement.lang = actual;
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => aplicarDom());
+  else aplicarDom();
+  if (typeof window !== 'undefined') window.addEventListener('resize', () => encajarTodo());
+}

@@ -1,0 +1,93 @@
+/* Equipo de rango (Joyero, todo redondeado): piezas que se dibujan instanciadas encima de los soldados.
+   Cada juego de piezas sale en dos geometrías: `tela` (colores planos, material de juguete) y `joya`
+   (oro y gemas pulidas: va con el material de oro del joyero, que refleja el entorno).
+   - recluta: hebillas doradas (hombros y espalda, que es lo que ve la cámara);
+   - veterano: casco de oro con gemas, capa, hombreras y banderín con gema;
+   - campeón y leyenda: estandarte de oro con un gran cabujón.
+   Las piezas se construyen a la medida del modelo cocido (se mide dónde tiene la cabeza). */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { geoCajaRedonda } from './joyero.js';
+
+const TURQUESA = 0x14BFC0, CREMA = 0xFFF8E7, MADERA = 0x8A5A2E;
+const ORO = 0xFFC53A, ORO_OSC = 0xE9A93A, ORO_CLARO = 0xFFE08A;
+const ZAFIRO = 0x2A6BFF, RUBI = 0xFF2A5A, AGUA = 0x3FE8FF;
+
+class Piezas {
+  constructor() { this.geos = []; }
+  pon(geo, color, x, y, z, rx = 0, rz = 0) {
+    if (rx) geo.rotateX(rx);
+    if (rz) geo.rotateZ(rz);
+    geo.translate(x, y, z);
+    const c = new THREE.Color(color), n = geo.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+    geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    this.geos.push(geo);
+  }
+  unir() {
+    const g = mergeGeometries(this.geos, false);
+    for (const x of this.geos) x.dispose();
+    return g;
+  }
+}
+
+/* Dónde está la cabeza en el primer cuadro de un modelo cocido: {x, z, r} en unidades del modelo.
+   (El cocido se centra por su caja, y con el arco tendido la cabeza no cae en x = z = 0.) */
+export function medirCabeza(cocido) {
+  const alto = (cocido && cocido.alto) || 1;
+  const fallo = { x: 0, z: 0, r: alto * 0.2 };
+  try {
+    const p = cocido.geos[0].attributes.position.array, y0 = alto * 0.8;
+    let sx = 0, sz = 0, n = 0;
+    for (let i = 0; i < p.length; i += 3) if (p[i + 1] > y0) { sx += p[i]; sz += p[i + 2]; n++; }
+    if (!n) return fallo;
+    const x = sx / n, z = sz / n;
+    let r = 0;
+    for (let i = 0; i < p.length; i += 3) if (p[i + 1] > y0) r = Math.max(r, Math.abs(p[i] - x));
+    return { x, z, r: Math.min(alto * 0.24, Math.max(alto * 0.15, r)) };
+  } catch (e) { return fallo; }
+}
+
+/* Hebillas del recluta (solo joya). Origen: el eje de la cabeza, a ras de suelo; la espalda da a +z. */
+export function geoEquipoRecluta(A) {
+  const o = new Piezas();
+  for (const l of [-1, 1]) o.pon(new THREE.SphereGeometry(A * 0.075, 7, 4).scale(1, 0.7, 1), ORO, l * A * 0.21, A * 0.64, 0);
+  o.pon(new THREE.SphereGeometry(A * 0.075, 7, 4).scale(1, 1, 0.55), ORO_CLARO, 0, A * 0.42, A * 0.13);
+  return o.unir();
+}
+
+/* Equipo del veterano: {tela, joya}. A = alto del modelo, R = radio de su cabeza. */
+export function geoEquipoVeterano(A, R) {
+  const t = new Piezas(), j = new Piezas();
+  /* casco de oro con cerco, cresta y dos gemas (frente y nuca) */
+  j.pon(new THREE.SphereGeometry(R * 1.14, 10, 5, 0, Math.PI * 2, 0, Math.PI * 0.55), ORO, 0, A - R * 0.98, 0);
+  j.pon(new THREE.TorusGeometry(R * 1.18, R * 0.12, 5, 12), ORO_OSC, 0, A - R * 1.05, 0, Math.PI / 2);
+  for (const l of [-1, 1]) j.pon(new THREE.SphereGeometry(R * 0.3, 6, 4).scale(1, 1, 0.6), ZAFIRO, 0, A - R * 0.55, l * R * 1.04);
+  t.pon(new THREE.CapsuleGeometry(R * 0.17, R * 1.2, 3, 6), TURQUESA, 0, A + R * 0.3, 0, Math.PI / 2);
+  /* capa y su ribete */
+  t.pon(geoCajaRedonda(A * 0.5, A * 0.42, A * 0.06, A * 0.03), TURQUESA, 0, A * 0.4, A * 0.16, -0.2);
+  t.pon(new THREE.CapsuleGeometry(A * 0.032, A * 0.44, 3, 6), CREMA, 0, A * 0.205, A * 0.2, 0, Math.PI / 2);
+  /* hombreras */
+  for (const l of [-1, 1]) j.pon(new THREE.SphereGeometry(A * 0.1, 8, 5), ORO, l * A * 0.25, A * 0.56, 0);
+  /* banderín a la espalda, con gema */
+  t.pon(new THREE.CylinderGeometry(A * 0.02, A * 0.02, A * 0.95, 6), MADERA, A * 0.15, A * 0.9, A * 0.2);
+  t.pon(geoCajaRedonda(A * 0.34, A * 0.2, A * 0.03, A * 0.015), TURQUESA, A * 0.33, A * 1.25, A * 0.2);
+  t.pon(new THREE.CapsuleGeometry(A * 0.026, A * 0.15, 3, 6), CREMA, A * 0.5, A * 1.25, A * 0.2);
+  j.pon(new THREE.SphereGeometry(A * 0.06, 7, 4).scale(1, 1, 0.7), RUBI, A * 0.31, A * 1.25, A * 0.2);
+  j.pon(new THREE.SphereGeometry(A * 0.048, 6, 4), ORO, A * 0.15, A * 1.39, A * 0.2);
+  return { tela: t.unir(), joya: j.unir() };
+}
+
+/* Estandarte del campeón: {tela, joya}. Asta y travesaño de oro, paño turquesa y un gran cabujón. */
+export function geoEstandarte(A) {
+  const t = new Piezas(), j = new Piezas(), z = A * 0.2;
+  j.pon(new THREE.CylinderGeometry(A * 0.022, A * 0.022, A * 1.5, 6), ORO_OSC, 0, A * 0.95, z);
+  j.pon(new THREE.CapsuleGeometry(A * 0.024, A * 0.5, 3, 6), ORO, 0, A * 1.62, z, 0, Math.PI / 2);
+  t.pon(geoCajaRedonda(A * 0.44, A * 0.55, A * 0.03, A * 0.015), TURQUESA, 0, A * 1.33, z);
+  j.pon(new THREE.CapsuleGeometry(A * 0.03, A * 0.4, 3, 6), ORO_CLARO, 0, A * 1.05, z, 0, Math.PI / 2);
+  j.pon(new THREE.SphereGeometry(A * 0.11, 8, 5).scale(1, 1, 0.45), RUBI, 0, A * 1.36, z);
+  j.pon(new THREE.TorusGeometry(A * 0.12, A * 0.02, 4, 10), ORO, 0, A * 1.36, z);
+  j.pon(new THREE.SphereGeometry(A * 0.06, 7, 5).scale(1, 1.5, 1), AGUA, 0, A * 1.76, z);
+  for (const l of [-1, 1]) j.pon(new THREE.SphereGeometry(A * 0.038, 6, 4), ORO, l * A * 0.27, A * 1.62, z);
+  return { tela: t.unir(), joya: j.unir() };
+}

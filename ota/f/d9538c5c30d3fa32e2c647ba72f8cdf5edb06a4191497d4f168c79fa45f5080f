@@ -1,0 +1,188 @@
+/* Simulación de una partida con paso fijo. No toca three.js: deja en sim.eventos lo que la vista debe
+   celebrar y en sim.golpes (lista corta, con tope) dónde han pegado las flechas.
+   - Calentamiento (plan.calentamiento): se coloca al crear la partida, detrás de la boca del portal.
+   - Calma inicial: el escuadrón no dispara hasta que el primer blanco entra a tiro (sim.fuego).
+   - Minijefes: aviso 1,5 s antes (evento 'minijefeAviso'), sim.minijefe mientras vive y sim.cofreJefe
+     mientras se abre su cofre. Eventos: minijefe, minijefeGolpe, minijefeMuere, cofreJefe.
+   - Novedades (reglas.js): sim.portones (puertas ×2 y −N), slimes gordos, y el cartel del estreno
+     (evento 'novedad' cuando asoma la pieza de escaparate). Eventos nuevos: novedad, porton, corren,
+     rebote, parte, jefeFase.
+   - Jefe por fases (plan.jefe.fases): al volver al portal entran dos medias hordas con su barril por
+     los carriles laterales, y mientras vive siguen bajando puertas y algún barril por ellos.
+   - nivel.oroNivel multiplica todo el oro de la partida (va dentro de esc.oroMult).
+   - «Seguir» (anuncio con recompensa): revivir(sim) devuelve el escuadrón tras una derrota, una vez
+     por partida. sim.mejor = máximo de arqueros del intento; sim.inmune = segundos de
+     invulnerabilidad que quedan. El piloto no lo usa nunca: sin revivir(), nada de esto cambia la partida. */
+import { crearAzar } from './azar.js';
+import { Rejilla } from './rejilla.js';
+import { generarNivel } from './generador.js';
+import { VEL_AVANCE, ALCANCE, CARRILES, Z_NACE, PASO_FILA } from './config.js';
+import { crearEscuadron, moverEscuadron } from './escuadron.js';
+import { nacerHorda, nacerElite, nacerGrupito, nacerGordo, actualizarMonstruos, nacerJefe, actualizarJefe, nacerMinijefe, actualizarMinijefe } from './enemigos.js';
+import { nacerPuerta, nacerPorton, nacerCofre, nacerBarril, nacerVasija, actualizarObjetos } from './objetos.js';
+import { disparar, moverFlechas } from './proyectiles.js';
+
+export function crearSim(nivel, inicial) {
+  const plan = generarNivel(nivel);
+  const sim = {
+    nivel, plan, azar: crearAzar(nivel.semilla ^ 0x5EED), fase: 'jugando',
+    t: 0, pasos: 0, tFin: 0, desplaz: 0, distancia: 0, largo: plan.largo,
+    esc: crearEscuadron(inicial), objetivoX: 0,
+    monstruos: [], puertas: [], portones: [], cofres: [], barriles: [], vasijas: [], flechas: [], jefe: null,
+    minijefe: null, cofreJefe: null, iAviso: 0, fuego: false, estreno: plan.estreno,
+    cartelVisto: false, gCorre: {}, tRebote: -1, tPista: 0, nPista: 0,
+    iPieza: 0, grupos: 0, oro: 0, bajas: 0, eventos: [], golpes: [], rejilla: new Rejilla(), pilotoId: null,
+    mejor: 0, inmune: 0, revivido: false,
+  };
+  sim.mejor = sim.esc.tropas;
+  sim.esc.oroMult *= nivel.oroNivel || 1;
+  for (const p of plan.calentamiento || []) {
+    if (p.tipo === 'vasija') nacerVasija(sim, p);
+    else if (p.tipo === 'grupito') nacerGrupito(sim, p);
+  }
+  return sim;
+}
+
+function nacer(sim, p) {
+  if (p.tipo === 'horda') nacerHorda(sim, p);
+  else if (p.tipo === 'elite') nacerElite(sim, p);
+  else if (p.tipo === 'puerta') nacerPuerta(sim, p);
+  else if (p.tipo === 'porton') nacerPorton(sim, p);
+  else if (p.tipo === 'cofre') nacerCofre(sim, p);
+  else if (p.tipo === 'barril') nacerBarril(sim, p);
+  else if (p.tipo === 'gordo') nacerGordo(sim, p);
+  else if (p.tipo === 'minijefe') nacerMinijefe(sim, p);
+}
+
+function compactar(lista) {
+  let n = 0;
+  for (let i = 0; i < lista.length; i++) if (lista[i].vivo) lista[n++] = lista[i];
+  lista.length = n;
+}
+
+function llenarRejilla(sim) {
+  const rej = sim.rejilla;
+  rej.limpiar();
+  for (const m of sim.monstruos) if (m.vivo) rej.meter(m, m.mx, m.mz);
+  for (const c of sim.cofres) if (c.vivo) rej.meter(c, c.mx, c.mz);
+  for (const b of sim.barriles) if (b.vivo) rej.meter(b, b.mx, b.mz);
+  for (const v of sim.vasijas) if (v.vivo) rej.meter(v, v.mx, v.mz);
+  if (sim.minijefe && sim.minijefe.vivo) rej.meter(sim.minijefe, sim.minijefe.mx, sim.minijefe.mz);
+  if (sim.jefe && sim.jefe.vivo && !sim.jefe.retira) rej.meter(sim.jefe, sim.jefe.mx, sim.jefe.mz);
+}
+
+/* ¿Hay ya algo a tiro? Solo se consulta hasta el primer disparo de la partida. */
+function hayBlanco(sim) {
+  const z0 = -ALCANCE;
+  for (const v of sim.vasijas) if (v.vivo && v.z > z0) return true;
+  for (const m of sim.monstruos) if (m.vivo && m.z > z0) return true;
+  for (const c of sim.cofres) if (c.vivo && c.z > z0) return true;
+  for (const b of sim.barriles) if (b.vivo && b.z > z0) return true;
+  return sim.desplaz > 80; /* por si un nivel no trajera calentamiento */
+}
+
+/* Pista viva del jefe por fases. Determinista: alterna el carril lateral. */
+function pistaJefe(sim, dt) {
+  const j = sim.jefe, fs = sim.plan.jefe.fases;
+  if (!j || !j.vivo || !fs) return;
+  if (j.pide) { /* el jefe ha llegado al portal: dos medias hordas por los laterales, cada una con su barril */
+    j.pide = false;
+    const o = fs.oleada;
+    for (const carril of [0, 2]) {
+      nacerHorda(sim, { carril, n: o.n, vida: o.vida, peso: o.peso, filas: o.filas, modelo: carril ? 1 : 0, atras: 0 });
+      nacerBarril(sim, { carril, vida: fs.barril.vida, dano: fs.barril.dano, atras: o.filas * PASO_FILA * 0.5 });
+    }
+  }
+  sim.tPista += dt;
+  if (sim.tPista < fs.cada) return;
+  sim.tPista = 0;
+  const carril = (sim.nPista++ % 2) ? 2 : 0;
+  for (let k = 0; k < 3; k++) sim.puertas.push({ vivo: true, carril, x: CARRILES[carril], z: Z_NACE - k * 2.2, valor: fs.puerta });
+  if (sim.nPista % 2 === 0 && !sim.barriles.length) {
+    nacerBarril(sim, { carril: 2 - carril, vida: fs.barril.vida, dano: fs.barril.dano, atras: 0 });
+  }
+}
+
+export function paso(sim, dt) {
+  sim.pasos++;
+  if (sim.fase !== 'jugando') { /* remate: solo vuelan las flechas que quedaban */
+    sim.tFin += dt;
+    sim.rejilla.limpiar();
+    moverFlechas(sim, dt);
+    return;
+  }
+  sim.t += dt;
+  if (sim.inmune > 0) sim.inmune = Math.max(0, sim.inmune - dt);
+  moverEscuadron(sim, dt);
+  sim.desplaz += VEL_AVANCE * dt;
+  sim.distancia = Math.min(sim.desplaz, sim.largo);
+
+  const avisos = sim.plan.avisos || [];
+  while (sim.iAviso < avisos.length && avisos[sim.iAviso].d <= sim.desplaz) {
+    const a = avisos[sim.iAviso++];
+    sim.eventos.push({ t: 'minijefeAviso', carril: a.carril, nombre: a.nombre, modelo: a.modelo });
+  }
+  const c = sim.plan.cartel;
+  if (c && !sim.cartelVisto && c.d <= sim.desplaz) { /* la novedad del nivel asoma por el portal */
+    sim.cartelVisto = true;
+    sim.eventos.push({ t: 'novedad', clave: c.clave, texto: c.texto, color: c.color });
+  }
+  const piezas = sim.plan.piezas;
+  while (sim.iPieza < piezas.length && piezas[sim.iPieza].dNace <= sim.desplaz) nacer(sim, piezas[sim.iPieza++]);
+  if (!sim.jefe && sim.desplaz >= sim.largo) nacerJefe(sim);
+
+  actualizarObjetos(sim, dt);
+  actualizarMonstruos(sim, dt);
+  if (sim.fase === 'jugando') actualizarMinijefe(sim, dt);
+  if (sim.fase === 'jugando') { actualizarJefe(sim, dt); pistaJefe(sim, dt); }
+  if (sim.fase === 'jugando') {
+    llenarRejilla(sim);
+    if (!sim.fuego) sim.fuego = hayBlanco(sim);
+    if (sim.fuego) disparar(sim, dt);
+    moverFlechas(sim, dt);
+  }
+  compactar(sim.monstruos);
+  compactar(sim.puertas);
+  compactar(sim.portones);
+  compactar(sim.cofres);
+  compactar(sim.barriles);
+  compactar(sim.vasijas);
+  if (sim.esc.tropas > sim.mejor) sim.mejor = sim.esc.tropas; /* mejor momento del intento (para «seguir») */
+}
+
+/* «Seguir» tras la derrota (una vez por partida; el piloto no lo usa nunca).
+   - el escuadrón vuelve con la mitad de sus arqueros en el mejor momento del intento (mínimo `minimo`)
+     y con el arco y los bonus que tenía;
+   - una onda de choque barre los monstruos a menos de `radio` metros, sin oro ni bajas;
+   - jefe y minijefe, si están encima, salen empujados hasta `empuje` metros;
+   - `inmune` segundos de invulnerabilidad.
+   Devuelve true si ha revivido. Evento: {t:'revive', x, radio, n, tropas}. */
+export function revivir(sim, { minimo = 10, radio = 12, inmune = 2, empuje = 9 } = {}) {
+  if (!sim || sim.fase !== 'derrota' || sim.revivido) return false;
+  const e = sim.esc, r2 = radio * radio;
+  e.tropas = Math.max(minimo, Math.floor((sim.mejor || 0) / 2));
+  e.roce = 0;
+  e.carga = 0;
+  sim.fase = 'jugando';
+  sim.tFin = 0;
+  sim.revivido = true;
+  sim.inmune = inmune;
+  sim.pilotoId = null;
+  for (let i = sim.eventos.length - 1; i >= 0; i--) if (sim.eventos[i].t === 'derrota') sim.eventos.splice(i, 1);
+  let n = 0;
+  for (const m of sim.monstruos) {
+    if (!m.vivo) continue;
+    const dx = m.x - e.x;
+    if (dx * dx + m.z * m.z >= r2) continue;
+    m.vivo = false;
+    n++;
+    sim.eventos.push({ t: 'baja', x: m.x, z: m.z, modelo: m.modelo, elite: m.elite, choque: false, oro: 0 });
+  }
+  compactar(sim.monstruos);
+  const j = sim.jefe;
+  if (j && j.vivo && !j.retira && j.z > -empuje) { j.z = -empuje; j.enfr = Math.max(j.enfr, 1); }
+  const k = sim.minijefe;
+  if (k && k.vivo && k.z > -empuje) { k.z = -empuje; k.plantado = false; k.enfr = Math.max(k.enfr, 1); }
+  sim.eventos.push({ t: 'revive', x: e.x, radio, n, tropas: e.tropas });
+  return true;
+}

@@ -1,0 +1,67 @@
+/* Actualizaciones «por el aire» de la parte web del juego (capa de la app; el juego no sabe nada de esto).
+   Plugin @capgo/capacitor-updater en modo propio: sin la nube de Capgo y sin estadísticas (statsUrl vacío en
+   capacitor.config.json). El servidor es GitHub Pages del dueño:
+     https://shatusabe.github.io/arrow-legion/ota/android.json
+   = { version: '1.0.1', nativoMin: '1.0', notas: '…', manifest: [{file_name, file_hash (sha256), download_url}] }
+   Lo publica app/ota.mjs. Solo se bajan los archivos que cambian (el resto se reutiliza del APK o de la caché).
+
+   Seguridad y robustez:
+   - Cada arranque confirma con notifyAppReady() que el paquete web funciona, pero SOLO cuando el juego llega al
+     menú o a la partida. Si una versión nueva rompe el juego, no se confirma y el plugin vuelve sola a la anterior
+     (appReadyTimeout = 20 s).
+   - La versión nueva se descarga en segundo plano y se aplica en el SIGUIENTE arranque (nunca a mitad de partida).
+   - Si sale una versión nueva del APK en Google Play, el plugin vuelve a la web que trae ese APK (resetWhenUpdate).
+   - nativoMin: una versión web que necesite un APK más nuevo no se instala en APK viejos.
+   Lo que NO se puede cambiar así: plugins, permisos, icono, nombre… (eso es una versión nueva en la tienda). */
+(function () {
+  'use strict';
+  var MANIFIESTO = 'https://shatusabe.github.io/arrow-legion/ota/android.json';
+  var VERSION_BASE = window.__VERSION_WEB || '1.0.0';   /* la web que va dentro del APK (puente/config.js) */
+
+  var cap = window.Capacitor;
+  if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
+  var U = (cap.registerPlugin && cap.registerPlugin('CapacitorUpdater')) || (cap.Plugins && cap.Plugins.CapacitorUpdater);
+  if (!U) return;
+  function log(m) { console.log('[ota] ' + m); }
+
+  /* «1.0.10» > «1.0.9» */
+  function comparar(a, b) {
+    var x = String(a || '0').split('.'), y = String(b || '0').split('.');
+    for (var i = 0; i < Math.max(x.length, y.length); i++) {
+      var d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0);
+      if (d) return d > 0 ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function buscar() {
+    Promise.resolve(U.current()).then(function (actual) {
+      var bundle = actual && actual.bundle || {};
+      var mia = (!bundle.version || bundle.id === 'builtin' || bundle.version === 'builtin') ? VERSION_BASE : bundle.version;
+      var nativo = actual && actual.native || '0';
+      return fetch(MANIFIESTO + '?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).then(function (m) {
+        if (!m || !m.version || !Array.isArray(m.manifest)) return log('manifiesto vacío');
+        if (comparar(m.version, mia) <= 0) return log('al día (' + mia + ')');
+        if (m.nativoMin && comparar(nativo, m.nativoMin) < 0) return log('la ' + m.version + ' necesita la app ' + m.nativoMin + ' (hay ' + nativo + ')');
+        log('bajando ' + m.version + ' (tengo ' + mia + ')');
+        return U.download({ url: MANIFIESTO, version: m.version, manifest: m.manifest }).then(function (nuevo) {
+          return U.next({ id: nuevo.id }).then(function () { log('lista la ' + m.version + ': se aplica al volver a abrir'); });
+        });
+      });
+    }).catch(function (e) { log('sin actualización: ' + (e && e.message)); });
+  }
+
+  /* Confirmar que esta versión funciona en cuanto el juego llega al menú o a la partida; luego buscar novedades. */
+  var hecho = false;
+  var vigia = setInterval(function () {
+    var j = window.__juego;
+    if (hecho || !j || (j.fase !== 'menu' && j.fase !== 'jugando')) return;
+    hecho = true;
+    clearInterval(vigia);
+    Promise.resolve(U.notifyAppReady()).then(function () { log('versión confirmada'); }, function () {});
+    setTimeout(buscar, 4000);
+  }, 500);
+})();

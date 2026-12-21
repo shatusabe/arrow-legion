@@ -1,0 +1,75 @@
+/* Anuncios con recompensa. El juego NO lleva SDK: la plataforma (app nativa o portal web) publica
+   window.__anuncios = { disponible(tipo) → boolean, ver(tipo) → Promise<boolean> } antes o después
+   de cargar el juego. Tipos: 'oro_x2' y 'seguir'.
+   - Sin window.__anuncios, o si disponible(tipo) no da true, no hay oferta (el juego va igual).
+   - Con ?auto=1 nunca hay anuncios.
+   - ?anuncios=prueba crea una plataforma falsa (capa «Anuncio de prueba ▶» durante 1,5 s → true).
+   Mientras se ve un anuncio: anuncios.enCurso = tipo (y window.__juego.anuncio), el sonido se tapa
+   (sin tocar el silencio guardado) y #marco lleva la clase en-anuncio (capa que bloquea los toques).
+   Sin three.js. */
+const q = new URLSearchParams(location.search);
+const AUTO = q.get('auto') === '1';
+const PRUEBA = q.get('anuncios') === 'prueba';
+
+function falso() {
+  return {
+    disponible() { return true; },
+    ver() {
+      return new Promise(bien => {
+        const marco = document.getElementById('marco') || document.body;
+        const capa = document.createElement('div');
+        capa.id = 'anuncio-prueba';
+        capa.style.cssText = 'position:absolute;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;'
+          + 'background:#05071C;color:#FFF8E7;font-size:26px;font-weight:900;text-align:center;padding:0 10%';
+        capa.textContent = 'Anuncio de prueba ▶';
+        marco.appendChild(capa);
+        setTimeout(() => { capa.remove(); bien(true); }, 1500);
+      });
+    },
+  };
+}
+
+function plataforma() {
+  if (PRUEBA && !window.__anuncios) {
+    try { window.__anuncios = falso(); } catch (e) { /* nada */ }
+  }
+  const p = window.__anuncios;
+  return p && typeof p.disponible === 'function' && typeof p.ver === 'function' ? p : null;
+}
+plataforma();
+
+function publicar(tipo) {
+  try { if (window.__juego) window.__juego.anuncio = tipo; } catch (e) { /* nada */ }
+}
+
+export const anuncios = {
+  enCurso: null,     /* tipo del anuncio que se está viendo, o null */
+  sonido: null,      /* lo pone principal.js: objeto de sonido.js (para taparlo mientras dura) */
+
+  /* ¿Se puede ofrecer ahora un anuncio de ese tipo? Se pregunta justo antes de enseñar el botón. */
+  disponible(tipo) {
+    if (AUTO || this.enCurso) return false;
+    const p = plataforma();
+    if (!p) return false;
+    try { return p.disponible(tipo) === true; } catch (e) { return false; }
+  },
+
+  /* Enseña el anuncio. Resuelve true solo si se vio entero; nunca rechaza. */
+  async ver(tipo) {
+    if (AUTO || this.enCurso) return false;
+    const p = plataforma();
+    if (!p) return false;
+    const marco = document.getElementById('marco');
+    this.enCurso = tipo;
+    publicar(tipo);
+    if (marco) marco.classList.add('en-anuncio');
+    if (this.sonido && this.sonido.silenciar) this.sonido.silenciar(true);
+    let ok = false;
+    try { ok = (await p.ver(tipo)) === true; } catch (e) { ok = false; }
+    if (this.sonido && this.sonido.silenciar) this.sonido.silenciar(false);
+    if (marco) marco.classList.remove('en-anuncio');
+    this.enCurso = null;
+    publicar(null);
+    return ok;
+  },
+};

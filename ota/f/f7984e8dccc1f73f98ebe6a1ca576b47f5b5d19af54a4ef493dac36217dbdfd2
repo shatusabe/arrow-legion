@@ -1,0 +1,135 @@
+/* Piloto automático (?auto=1). Criterio: primero lo que tiene plazo (hordas que llegan, cofres que se
+   escapan, el minijefe) ordenado por urgencia y cogido justo a tiempo; mientras sobra tiempo, puertas.
+   El minijefe se trata como al jefe: en cuanto es lo más urgente el piloto se pone en su carril, salvo
+   que haya una puerta buena a punto de pasar por otro. Sin nada que coger, adelanta trabajo.
+   Conoce las novedades (reglas.js): suma las puertas ×2 por lo que dan y resta las −N; nunca pasa
+   por una −N (esquivar); a las hordas que corren les calcula el plazo con su acelerón; a las de coraza,
+   lo que tardan de verdad sin perforación; a las de zigzag les apunta adonde van; a los slimes gordos
+   les cuenta la vida de los hijos; y con el jefe por fases atiende las oleadas y las puertas laterales. */
+import { VEL_AVANCE, VEL_MONSTRUO, ALCANCE, CARRILES, RADIO_BARRIL, ANCHO_CARRIL, LIMITE_X } from './config.js';
+import { ARCOS } from './arcos.js';
+import { poderEscuadron, radioEscuadron } from './escuadron.js';
+import { REGLAS, zigzag } from './reglas.js';
+
+/* Tropa que da cada carril con lo que está a punto de pasar (z > zMin): puertas, ×2 y −N. */
+function sumaPuertas(sim, e, zMin) {
+  const suma = [0, 0, 0];
+  for (const p of sim.puertas) if (p.vivo && p.z > zMin) suma[p.carril] += p.valor;
+  for (const p of sim.portones) {
+    if (p.vivo && !p.hecho && p.z > zMin) suma[p.carril] += p.tipo === 'x2' ? Math.min(e.tropas, REGLAS.x2.tope) : -p.valor;
+  }
+  return suma;
+}
+
+/* Carril con puertas a menos de 5 m (menos de un segundo) que merezcan dejar al minijefe, o null. */
+function puertaBuena(sim, e) {
+  const suma = sumaPuertas(sim, e, -5);
+  let mejor = -1, valor = Math.max(3, e.tropas * 0.08) - 0.001;
+  for (let i = 0; i < 3; i++) if (suma[i] > valor) { valor = suma[i]; mejor = i; }
+  return mejor >= 0 ? CARRILES[mejor] : null;
+}
+
+/* Si el destino cruza una puerta roja que está a punto de pasar, se aparta lo justo para no pisarla. */
+function esquivar(sim, x) {
+  const medio = ANCHO_CARRIL / 2 + 0.2;
+  for (const p of sim.portones) {
+    if (!p.vivo || p.hecho || p.tipo !== 'menos' || p.z < -4.5) continue;
+    if (Math.abs(p.x - x) >= medio) continue;
+    const lado = x >= p.x ? 1 : -1;
+    const nx = p.x + lado * medio;
+    return Math.abs(nx) <= LIMITE_X ? nx : p.x - lado * medio;
+  }
+  return x;
+}
+
+function elegir(sim) {
+  const e = sim.esc, poder = Math.max(poderEscuadron(e), 0.01), r = radioEscuadron(e);
+  const j = sim.jefe, conJefe = !!(j && j.vivo), fases = sim.plan.jefe.fases;
+  if (conJefe && !fases) return j.x;
+  const vm = VEL_AVANCE + VEL_MONSTRUO, C = REGLAS.corren;
+  const sinPerfora = ARCOS[e.arco].perfora > 0 ? 1 : 1 / REGLAS.coraza.dano;
+
+  /* Un barril con monstruos alrededor es el mejor disparo posible (se cuenta en «monstruos de los de antes»). */
+  const r2 = RADIO_BARRIL * RADIO_BARRIL;
+  for (const b of sim.barriles) {
+    if (!b.vivo || b.z < -ALCANCE + 2) continue;
+    let cerca = 0;
+    for (const m of sim.monstruos) {
+      if (!m.vivo) continue;
+      const dx = m.x - b.x, dz = m.z - b.z;
+      if (dx * dx + dz * dz < r2) cerca += m.elite ? 1 : (m.peso || 1);
+    }
+    if (cerca >= 4) return b.x;
+  }
+
+  /* Tareas con plazo: cada grupo de monstruos, cada cofre que aún se puede romper y el minijefe. */
+  const grupos = new Map();
+  for (const m of sim.monstruos) {
+    if (!m.vivo) continue;
+    let g = grupos.get(m.g);
+    if (!g) { g = { sx: 0, n: 0, vida: 0, z: -Infinity, m }; grupos.set(m.g, g); }
+    g.sx += m.x; g.n++;
+    g.vida += (m.vida + (m.resto || 0)) * (m.coraza ? sinPerfora : 1);
+    if (m.z > g.z) g.z = m.z;
+  }
+  const tareas = [];
+  for (const [id, g] of grupos) {
+    const m = g.m, d = Math.max(0, -g.z - r - 0.3);
+    let plazo = d / vm, x = g.sx / g.n;
+    if (m.regla === 'corren') { /* lo que le queda andando y lo que hará corriendo */
+      const lento = Math.max(0, C.z - g.z);
+      plazo = lento / vm + Math.max(0, d - lento) / (vm * C.factor);
+    }
+    if (m.zdx && g.z < -9) x += m.zdx * (zigzag(sim.t + 0.3 - m.zt0) - zigzag(sim.t - m.zt0));
+    tareas.push({ id: 'g' + id, x, z: g.z, plazo, dura: g.vida / poder * 1.2 + 0.35 });
+  }
+  for (const c of sim.cofres) {
+    if (!c.vivo || c.z < -ALCANCE - 6) continue;
+    const plazo = (-c.z - 0.4) / VEL_AVANCE, dura = c.vida / poder * 1.15 + 0.35;
+    if (dura - 0.2 < plazo) tareas.push({ id: 'c', x: c.x, z: c.z, plazo, dura });
+  }
+  const k = sim.minijefe;
+  if (k && k.vivo && k.z > -ALCANCE - 8) {
+    tareas.push({ id: 'k', x: k.x, z: k.z, plazo: (-k.z - r - 1.3) / vm, dura: k.vida / poder * 1.1 + 0.3, mini: true });
+  }
+  tareas.sort((a, b) => a.plazo - b.plazo);
+  let acum = 0;
+  for (const t of tareas) {
+    acum += t.dura;
+    const margen = sim.pilotoId === tareas[0].id ? 1.1 : 0.5; /* histéresis: no bailar entre carriles */
+    if (t.plazo < acum + margen) {
+      const primera = tareas[0];
+      sim.pilotoId = primera.id;
+      if (primera.mini) { const px = puertaBuena(sim, e); if (px !== null) return px; }
+      return primera.x;
+    }
+  }
+  sim.pilotoId = null;
+
+  /* Sin urgencias: el carril que más tropa da con lo que está a punto de pasar (una ×2 cuenta por lo que dobla). */
+  const suma = sumaPuertas(sim, e, -9);
+  let mejor = -1, valor = 0;
+  for (let i = 0; i < 3; i++) {
+    const v = suma[i] > 0 ? suma[i] + (Math.abs(CARRILES[i] - e.x) < 0.6 ? 0.01 : 0) : 0;
+    if (v > valor) { valor = v; mejor = i; }
+  }
+  if (mejor >= 0) return CARRILES[mejor];
+
+  /* Jefe por fases: sin oleada urgente ni puerta que coger, a por él en cuanto está a tiro. */
+  if (conJefe && !j.retira && j.z > -ALCANCE) return j.x;
+
+  /* Nada que coger: adelantar trabajo con lo primero que esté a tiro (tareas o vasijas del arranque). */
+  let x = null, plazo = Infinity;
+  for (const t of tareas) if (t.z > -ALCANCE) { x = t.x; plazo = t.plazo; break; }
+  if (sim.vasijas) for (const v of sim.vasijas) {
+    if (!v.vivo || v.z < -ALCANCE + 1) continue;
+    const p = -v.z / VEL_AVANCE;
+    if (p < plazo) { plazo = p; x = v.x; }
+  }
+  if (x !== null) return x;
+  if (conJefe) return j.x;
+  for (const p of sim.puertas) if (p.vivo) return p.x;
+  return e.x;
+}
+
+export function pilotar(sim) { return esquivar(sim, elegir(sim)); }

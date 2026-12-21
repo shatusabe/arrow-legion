@@ -1,0 +1,115 @@
+/* Puente de anuncios de la app nativa (AdMob, anuncios CON RECOMPENSA). Capa de la app, no del juego.
+   Publica window.__anuncios = { disponible(tipo), ver(tipo) → Promise<boolean> }, que es lo que el juego usa
+   para «×2 oro» (tipo 'oro_x2') y «Seguir» (tipo 'seguir'). Si no hay anuncio cargado, disponible() da false y el
+   juego no enseña el botón. En la web (sin Capacitor) no hace nada.
+
+   Consentimiento (RGPD): antes de pedir anuncios, el formulario de Google (UMP) si hace falta; sin permiso de
+   anuncios personalizados se piden igual, no personalizados.
+
+   IDs: app «Arrow Legion» en AdMob (cuenta de Social DanZ, editor pub-4834422922723272; Id de app
+   ca-app-pub-4834422922723272~9152181145 en AndroidManifest.xml). Con `node preparar.mjs --prueba` (el APK de pruebas)
+   se usan los bloques de prueba de Google: nunca dan dinero, pero así nadie pulsa anuncios reales propios, que
+   AdMob castiga. El .aab de la tienda se prepara sin --prueba. */
+(function () {
+  'use strict';
+  var PRUEBA = !!window.__ANUNCIOS_PRUEBA;                     /* lo pone puente/config.js (preparar.mjs) */
+  var PRUEBA_ID = 'ca-app-pub-3940256099942544/5224354917';     /* bloque con recompensa de prueba de Google */
+  var BLOQUES = {                                               /* uno por sitio, para ver en AdMob cuál rinde */
+    oro_x2: 'ca-app-pub-4834422922723272/8193809349',
+    seguir: 'ca-app-pub-4834422922723272/1269308348',
+  };
+  var REINTENTO_MS = [5000, 15000, 30000, 60000];
+
+  var cap = window.Capacitor;
+  if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
+  var AdMob = (cap.registerPlugin && cap.registerPlugin('AdMob')) || (cap.Plugins && cap.Plugins.AdMob);
+  if (!AdMob) return;
+
+  var listo = false, cargando = {}, cargado = {}, fallos = {}, enCurso = null;
+  function idDe(tipo) { return PRUEBA ? PRUEBA_ID : (BLOQUES[tipo] || BLOQUES.oro_x2); }
+  function log(m) { console.log('[anuncios] ' + m); }
+
+  function cargar(tipo) {
+    if (!listo || cargando.oro_x2 || cargando.seguir || cargado.oro_x2 || cargado.seguir) return;
+    cargando[tipo] = true;
+    AdMob.prepareRewardVideoAd({ adId: idDe(tipo), isTesting: PRUEBA, immersiveMode: true }).then(function () {
+      cargando[tipo] = false; cargado[tipo] = true; fallos[tipo] = 0;
+      log('cargado ' + tipo);
+    }, function (err) {
+      cargando[tipo] = false; cargado[tipo] = false;
+      var n = fallos[tipo] = (fallos[tipo] || 0) + 1;
+      var espera = REINTENTO_MS[Math.min(n - 1, REINTENTO_MS.length - 1)];
+      log('no se pudo cargar ' + tipo + ' (' + (err && err.message) + '); reintento en ' + espera / 1000 + ' s');
+      setTimeout(function () { cargar(tipo); }, espera);
+    });
+  }
+
+  /* El plugin guarda UN anuncio con recompensa cargado a la vez: durante la partida se deja listo el de
+     «Seguir» (se ofrece al caer) y fuera de ella el de «×2 oro» (pantallas de final). Si al pedirlo está el otro,
+     se enseña igual: solo cambia en qué bloque cuenta en los informes. */
+  function precargar() {
+    var j = window.__juego;
+    cargar(j && j.fase === 'jugando' ? 'seguir' : 'oro_x2');
+  }
+
+  var privacidadPedida = false;   /* UMP: en la UE hay que dar un botón para cambiar el consentimiento */
+  window.__anuncios = {
+    /* true si el juego debe enseñar el botón «Privacidad» (lo decide Google según el país) */
+    privacidadRequerida: function () { return privacidadPedida; },
+    privacidad: function () {
+      return AdMob.showPrivacyOptionsForm().then(function () { return true; }, function (err) {
+        log('opciones de privacidad: ' + (err && err.message)); return false;
+      });
+    },
+    disponible: function (tipo) {
+      if (!listo || enCurso) return false;
+      if (cargado.oro_x2 || cargado.seguir) return true;
+      cargar(tipo);
+      return false;
+    },
+    ver: function (tipo) {
+      if (!listo || enCurso || !(cargado.oro_x2 || cargado.seguir)) return Promise.resolve(false);
+      enCurso = tipo;
+      cargado.oro_x2 = cargado.seguir = false;   /* el anuncio cargado se gasta al enseñarlo */
+      return new Promise(function (resolver) {
+        var ganado = false, hechos = [];
+        var acabado = false;
+        function fin(ok) {
+          if (acabado) return;
+          acabado = true;
+          /* addListener da un manejador o una promesa de él, según la versión de Capacitor */
+          hechos.forEach(function (h) {
+            Promise.resolve(h).then(function (x) { if (x && x.remove) x.remove(); }, function () {});
+          });
+          enCurso = null;
+          log('fin de ' + tipo + ': ' + (ok ? 'recompensa' : 'sin recompensa'));
+          setTimeout(precargar, 500);
+          resolver(ok);
+        }
+        hechos.push(AdMob.addListener('onRewardedVideoAdReward', function () { ganado = true; }));
+        hechos.push(AdMob.addListener('onRewardedVideoAdDismissed', function () { fin(ganado); }));
+        hechos.push(AdMob.addListener('onRewardedVideoAdFailedToShow', function () { fin(false); }));
+        AdMob.showRewardVideoAd().catch(function (err) { log('no se pudo enseñar: ' + (err && err.message)); fin(false); });
+      });
+    },
+  };
+
+  function arrancar() {
+    AdMob.initialize({ initializeForTesting: PRUEBA }).then(function () {
+      return AdMob.requestConsentInfo().then(function (info) {
+        privacidadPedida = !!(info && info.privacyOptionsRequirementStatus === 'REQUIRED');
+        if (info && info.isConsentFormAvailable && info.status === 'REQUIRED') {
+          return AdMob.showConsentForm().then(function (despues) {
+            if (despues && despues.privacyOptionsRequirementStatus) privacidadPedida = despues.privacyOptionsRequirementStatus === 'REQUIRED';
+          });
+        }
+      }).catch(function (err) { log('consentimiento: ' + (err && err.message)); });
+    }).then(function () {
+      listo = true;
+      log('listo');
+      precargar();
+    }, function (err) { log('no arrancó AdMob: ' + (err && err.message)); });
+  }
+  /* Deja respirar a la carga del juego antes de pedir nada a la red. */
+  setTimeout(arrancar, 3000);
+})();

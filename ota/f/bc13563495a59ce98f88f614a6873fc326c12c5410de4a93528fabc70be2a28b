@@ -1,0 +1,106 @@
+/* Flechas: disparo automático del escuadrón y colisiones contra la rejilla espacial.
+   f.r   = rango de quien «dispara» la flecha (reparto proporcional a los arqueros de cada rango);
+   f.esp = tiro de campeón (una flecha de las de siempre, marcada cada CADA_ESPECIAL segundos);
+   f.pf  = la flecha sale de un arco con perforación (atraviesa la CORAZA: ver reglas.js);
+   sim.golpes = dónde y cuánto ha pegado cada flecha (con tope; la vista lo vacía).
+   Clases de objetivo: m monstruo, c cofre, b barril, v vasija, k minijefe, j jefe. */
+import { ARCOS } from './arcos.js';
+import { TASA_MAX, VEL_FLECHA, ALCANCE, MAX_FLECHAS } from './config.js';
+import { radioEscuadron } from './escuadron.js';
+import { herirMonstruo, herirJefe, herirMinijefe } from './enemigos.js';
+import { herirCofre, herirBarril, herirVasija } from './objetos.js';
+import { RANGOS, rangosDe, CADA_ESPECIAL } from './rangos.js';
+import { REGLAS } from './reglas.js';
+
+const MAX_GOLPES = 48;
+
+/* Por encima de TASA_MAX flechas por segundo el daño se agrupa: menos flechas, más gordas. */
+export function disparar(sim, dt) {
+  const e = sim.esc, a = ARCOS[e.arco];
+  const tasa = e.tropas * e.cadencia * a.flechas;
+  if (tasa <= 0) return;
+  const real = Math.min(tasa, TASA_MAX), grupo = tasa / real;
+  const ancho = Math.min(0.85, radioEscuadron(e) * 0.8);
+  if (e._tr !== e.tropas) { e._tr = e.tropas; e._comp = rangosDe(e.tropas, e._comp || [0, 0, 0, 0]); }
+  const comp = e._comp, heroes = comp[2] + comp[3];
+  e.tEsp = heroes > 0 ? (e.tEsp || 0) + dt : 0;
+  e.carga += real * dt;
+  while (e.carga >= 1) {
+    e.carga -= 1;
+    if (sim.flechas.length >= MAX_FLECHAS) continue;
+    const fx = e.x + (sim.azar() * 2 - 1) * ancho, fz = -0.3 - sim.azar() * 0.4;
+    /* etiqueta de rango: reparto determinista, sin azar */
+    e.turno = ((e.turno || 0) + 0.6180339887) % 1;
+    let r = 3, acc = e.turno * e.tropas;
+    for (; r > 0; r--) {
+      const w = comp[r] * RANGOS[r].vale;
+      if (acc < w) break;
+      acc -= w;
+    }
+    let esp = 0;
+    if (heroes > 0 && e.tEsp >= CADA_ESPECIAL) {
+      e.tEsp = 0; esp = 1; r = comp[3] > 0 ? 3 : 2;
+      sim.eventos.push({ t: 'especial', x: fx });
+    }
+    sim.flechas.push({
+      x: fx, z: fz,
+      dano: e.dano * a.dano * grupo, perfora: a.perfora, pf: a.perfora > 0, bocado: 0, viva: true, ultimo: null, r, esp,
+    });
+  }
+}
+
+function anotar(sim, o, f, d) {
+  const g = sim.golpes || (sim.golpes = []);
+  if (g.length < MAX_GOLPES) g.push({ x: f.x, z: o.z, d, c: o.clase, r: f.r | 0, esp: f.esp | 0 });
+}
+
+function impactar(sim, o, f) {
+  f.ultimo = o;
+  if (o.clase === 'm' && f.perfora > 0) {
+    /* Perforación: cada impacto «gratis» muerde como mucho la vida de un monstruo de los de antes
+       (o.unidad), repartida entre los monstruos pequeños que haga falta. */
+    if (f.bocado <= 0) f.bocado = Math.min(f.dano, o.unidad || o.vidaMax);
+    const mordido = Math.min(f.bocado, o.vida);
+    herirMonstruo(sim, o, mordido);
+    anotar(sim, o, f, mordido);
+    f.bocado -= mordido;
+    if (f.bocado <= 1e-6 || o.vivo) { f.bocado = 0; f.perfora--; }
+    return;
+  }
+  /* Coraza: sin arco de perforación la flecha rebota (solo entra una parte del daño). */
+  const flojo = o.coraza && !f.pf ? REGLAS.coraza.dano : 1;
+  const aplicado = Math.min(f.dano * flojo, o.vida);
+  if (flojo < 1 && sim.t - sim.tRebote > 0.09) {
+    sim.tRebote = sim.t;
+    sim.eventos.push({ t: 'rebote', x: f.x, z: o.z });
+  }
+  if (o.clase === 'm') herirMonstruo(sim, o, aplicado);
+  else if (o.clase === 'c') herirCofre(sim, o, aplicado);
+  else if (o.clase === 'b') herirBarril(sim, o, aplicado);
+  else if (o.clase === 'v') herirVasija(sim, o, aplicado);
+  else if (o.clase === 'k') herirMinijefe(sim, aplicado);
+  else herirJefe(sim, aplicado);
+  anotar(sim, o, f, aplicado);
+  f.dano -= aplicado / flojo; /* lo que sobra de una flecha que mata sigue hasta el siguiente */
+  if (o.vivo || f.dano <= 1e-6) f.viva = false;
+}
+
+export function moverFlechas(sim, dt) {
+  const rej = sim.rejilla, fl = sim.flechas;
+  let n = 0;
+  for (let i = 0; i < fl.length; i++) {
+    const f = fl[i];
+    f.z -= VEL_FLECHA * dt;
+    if (f.z < -ALCANCE) f.viva = false;
+    else {
+      const celda = rej.en(f.x, f.z);
+      if (celda) for (let k = 0; k < celda.length && f.viva; k++) {
+        const o = celda[k];
+        if (!o.vivo || o === f.ultimo) continue;
+        if (Math.abs(o.x - f.x) < o.mx && Math.abs(o.z - f.z) < o.mz) impactar(sim, o, f);
+      }
+    }
+    if (f.viva) fl[n++] = f;
+  }
+  fl.length = n;
+}

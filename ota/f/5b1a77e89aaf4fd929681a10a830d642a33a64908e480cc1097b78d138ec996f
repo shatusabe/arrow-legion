@@ -1,0 +1,1012 @@
+/* Portada de cine en tres planos: el menú principal se dibuja sobre la escena 3D del nivel montado.
+   1) PRIMER PLANO: el héroe Ranger (modelo con esqueleto, clonado) sobre un risco oscuro, a la izquierda
+      del encuadre, DE CARA A CÁMARA en tres cuartos y en ligero contrapicado. Bucle «hacia cámara»:
+      pausa heroica (Idle_B) → tensa (Ranged_Bow_Draw) → apunta ~1 s (Ranged_Bow_Aiming_Idle) → suelta
+      (Ranged_Bow_Release). Al soltar, una flecha luminosa con estela sale hacia el espectador y pasa
+      rozando la cámara: destello y leve temblor.
+      EL ARCO del alba (armas.js) es HIJO DEL HUESO de la mano del arco (handslot.l normalmente). Su giro
+      y desfase locales se calculan UNA vez al cargar, con la pose de apuntar (la panza mira hacia donde
+      apunta el brazo, las palas quedan verticales y la empuñadura cae en el hueso). Después no hay
+      cálculo por fotograma que pueda esconderlo: sigue a la mano él solo. Si algo falla, console.warn
+      y el arco se queda enganchado igualmente.
+      Luz de retrato en el shader del héroe (sin luces nuevas en la escena, así no se recompila nada):
+      principal cálida y suave desde delante-derecha, relleno frío desde la izquierda, brillo especular
+      y borde dorado a contraluz del portal; además refleja el envMap compartido.
+   2) PLANO MEDIO: la tropa (veteranos, reclutas y dos estandartes) en la calzada; levanta los arcos
+      mientras el héroe tensa y apunta, y suelta su andanada de estelas a la vez que él.
+   3) FONDO: portal con rayos y destello, la horda saliendo de él a contraluz, el jefe en la boca y un
+      telón pintado por código (cielo de atardecer, nubes, tres capas de silueta del bioma y bruma).
+   Cámara: teleobjetivo suave (42°) con un travelling lento; la paralaje la dan los tres planos.
+   dibujar(dt, u): u = 0 portada; de 0 a 1 la cámara vuela a la de juego y luz y niebla vuelven a las suyas.
+   Coste: diorama + ~21k de horda lejana + ~10k de tropa + héroe (~8k) + arco (~4k) + jefe; 45-50 llamadas.
+   La portada también recoloca por CSS (hoja propia) el botón JUGAR un poco más abajo, para dejar
+   libre la franja central a la composición; ids y clases del menú no cambian. */
+import * as THREE from 'three';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { cargarGltf } from './modelos.js';
+import { joyas } from './joyero.js';
+import { Z_PORTAL, Obra, bocaPortal, arteBioma } from './diorama.js';
+import { construirArco } from './armas.js';
+import { NIVELES, BIOMAS } from './niveles.js';
+
+const URL_HEROE = 'assets/heroes/Ranger.glb';
+const URL_ANIM = 'assets/heroes/Rig_Medium_CombatRanged.glb';
+const URL_GENERAL = 'assets/heroes/Rig_Medium_General.glb';
+const CLIPS_TENSA = ['Ranged_Bow_Draw', 'Ranged_Bow_Draw_Up'];
+const CLIPS_APUNTA = ['Ranged_Bow_Aiming_Idle', 'Ranged_Bow_Idle'];
+const CLIPS_SUELTA = ['Ranged_Bow_Release', 'Ranged_Bow_Release_Up'];
+const CLIPS_PAUSA = ['Idle_B', 'Idle_A', 'Idle', 'Ranged_Bow_Idle'];
+const ES_ARMA = /(^|[^l])bow|crossbow|^arrow|[_ ]arrow/i;   /* armas que traiga el modelo: se ocultan */
+
+/* Cámara de portada (baja, teleobjetivo) y cámara de juego (la de escena.js con el escuadrón en x = 0). */
+const CAM_P = [-1.9, 4.2, 20], MIRA_P = [-1.6, 1.6, -40], FOV_P = 42;
+const CAM_J = [0, 11.5, 14.5], MIRA_J = [0, 0, -11.8];
+const SOL_POS = [-4, 8, 5], SOL_CONTRA = [3, 6, -14];
+const SOL_NORMAL = new THREE.Color(0xfff2d9), SOL_CALIDO = new THREE.Color(0xFFB060);
+const HEMI_FRIO = new THREE.Color(0xAFC2FF);
+const LUZ_RELLENO = 0.5, LUZ_SOL = 1.5, LUZ_ENTORNO = 0.55;
+const NIEBLA_P = [45, 150];
+
+/* Primer plano: risco y héroe. El héroe apunta hacia la cámara, desviado DESVIO rad hacia el centro
+   del encuadre (tres cuartos: se le ve la cara y el arco no la tapa). */
+const HEROE_X = -2.42, HEROE_Z = 14.4, ALTO_RISCO = 2.8, HEROE_ALTO = 2.0, DESVIO = 0.42;
+const ESC_ARCO = 1.25, PANZA_ARCO = 0.18;
+const GIRO_FRENTE = Math.atan2(CAM_P[0] - HEROE_X, CAM_P[2] - HEROE_Z) + DESVIO;
+/* Ritmo del bucle: pausa → tensa (lo que dure el clip) → apunta → suelta (lo que dure el clip). */
+const T_PAUSA = 2.3, T_APUNTA = 1.0, T_SUELTA = 0.06;
+/* Telón de fondo. */
+const ANCHO_F = 110, ALTO_F = 80, Z_FONDO = -150;
+/* Horda que sale del portal. */
+const H_FILAS = 12, H_COLS = 8, H_PASO = 1.9, H_Z0 = Z_PORTAL - 2, H_LARGO = H_FILAS * H_PASO;
+const N_POLVO = 130, SEG_ESTELA = 12, LARGO_ESTELA = 0.2;
+const ESC_TROPA = 1.25;
+
+const C_ORO = new THREE.Color(0xFFE9A8), C_HIELO = new THREE.Color(0xBFF4FF), C_RUBI = new THREE.Color(0xFF9AAE);
+const LUZ_CALIDA = new THREE.Color(0xFFD9A0);
+
+/* La tropa en la calzada, de espaldas a la cámara: [rango, x, z]. 1 = veterano, 0 = recluta. */
+const TROPA = [
+  [1, -0.9, -10.6], [1, 0.9, -10.9], [1, 2.7, -10.5], [1, -1.5, -7.6], [1, 3.3, -8.0],
+  [0, -0.6, -8.8], [0, 0.5, -8.6], [0, 1.6, -8.9], [0, 2.5, -8.6],
+  [0, -1.0, -6.8], [0, 0.1, -6.9], [0, 1.2, -6.7], [0, 2.3, -6.9],
+  [0, -0.4, -5.0], [0, 0.8, -5.1], [0, 1.9, -4.9], [0, 3.0, -5.2],
+];
+const ESTANDARTES = [[-1.9, -9.4], [3.9, -6.6]];
+const SOMBRA_T = [0.9, 1.3];
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _e = new THREE.Euler(), _mira = new THREE.Vector3(), _mat = new THREE.Matrix4();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _n = new THREE.Vector3(), _c3 = new THREE.Vector3();
+const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
+const ARRIBA = new THREE.Vector3(0, 1, 0);
+function ruido(n) { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }
+const mezcla = (a, b, k) => a + (b - a) * k;
+const entre = (v, a, b) => (v < a ? a : v > b ? b : v);
+const suave = v => { v = entre(v, 0, 1); return v * v * (3 - 2 * v); };
+
+function lienzo(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return [c, c.getContext('2d')];
+}
+function textura(c) {
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const css = c => '#' + c.getHexString();
+function rgba(c, a) { const h = c.getHex(); return 'rgba(' + ((h >> 16) & 255) + ',' + ((h >> 8) & 255) + ',' + (h & 255) + ',' + a + ')'; }
+
+/* Abanico de rayos con resplandor en el centro (el brillo del portal). */
+function texRayos() {
+  const [c, g] = lienzo(256, 256);
+  g.translate(128, 128);
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, 128);
+  gr.addColorStop(0, 'rgba(255,255,255,0.8)');
+  gr.addColorStop(0.35, 'rgba(255,255,255,0.3)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  for (let k = 0; k < 16; k++) {
+    const a = k / 16 * Math.PI * 2 + (k % 2) * 0.07, w = k % 3 ? 0.06 : 0.1;
+    g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 128, a - w, a + w); g.closePath(); g.fill();
+  }
+  const h = g.createRadialGradient(0, 0, 0, 0, 0, 60);
+  h.addColorStop(0, 'rgba(255,255,255,0.85)');
+  h.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = h;
+  g.beginPath(); g.arc(0, 0, 60, 0, Math.PI * 2); g.fill();
+  return textura(c);
+}
+/* Mota de polvo: punto suave. */
+function texMota() {
+  const [c, g] = lienzo(32, 32), gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.4, 'rgba(255,255,255,0.5)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+  return textura(c);
+}
+/* Perfil de una estela: claro en el centro, transparente en los bordes. */
+function texCinta() {
+  const [c, g] = lienzo(32, 4), gr = g.createLinearGradient(0, 0, 32, 0);
+  gr.addColorStop(0, 'rgba(255,255,255,0)');
+  gr.addColorStop(0.5, 'rgba(255,255,255,1)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 4);
+  return textura(c);
+}
+
+/* Siluetas propias de cada bioma para la capa cercana del telón (medidas en metros). */
+const ADORNOS = {
+  pradera(d, x, y, r) { if (r < 0.5) { d.rect(x, y - 1, 3, 9 + r * 6); d.tri(x, y + 8 + r * 6, 4.6, 3.5); } else d.rect(x, y - 1, 9.5, 4.5); },
+  bosque(d, x, y, r) { d.tri(x, y - 1, 4.6, 9 + r * 8); d.tri(x + 2.2, y - 1, 3.4, 6 + r * 5); },
+  desierto(d, x, y, r) { if (r < 0.6) d.rect(x, y - 1, 8 + r * 8, 5 + r * 6); else d.rect(x, y - 1, 1.6, 10 + r * 5); },
+  cripta(d, x, y, r) { d.rect(x, y - 1, 2.2, 7 + r * 8); d.tri(x, y + 6 + r * 8, 2.2, 3); if (r > 0.55) d.cup(x + 3.6, y, 2.8); },
+  trono(d, x, y, r) { d.tri(x, y - 1, 3.2, 12 + r * 12); d.tri(x + 1.8, y - 1, 2.2, 7 + r * 6); },
+};
+const PASO_ADORNO = { pradera: 9, bosque: 3.4, desierto: 15, cripta: 7, trono: 4.6 };
+
+/* Telón: cielo de atardecer, sol tras el portal, nubes, tres capas de silueta (cada una más clara y más
+   del color del cielo) y bruma en la base. Todo en una textura: el fondo queda «desenfocado» gratis. */
+function texFondo(nombre, col) {
+  const W = 1024, H = 1024, [c, g] = lienzo(W, H);
+  const X = x => (x + ANCHO_F / 2) / ANCHO_F * W, Y = y => H * (1 - y / ALTO_F);
+  const PXM = W / ANCHO_F, PYM = H / ALTO_F;
+  const cielo = g.createLinearGradient(0, 0, 0, H);
+  cielo.addColorStop(0, css(col.alto));
+  cielo.addColorStop(0.2, css(col.alto));
+  cielo.addColorStop(0.5, css(col.medio));
+  cielo.addColorStop(0.74, css(col.fuego));
+  cielo.addColorStop(0.9, css(col.bruma));
+  cielo.addColorStop(1, css(col.bruma));
+  g.fillStyle = cielo; g.fillRect(0, 0, W, H);
+  /* el sol, bajo, justo detrás del portal */
+  const sx = X(3.2), sy = Y(6);
+  g.globalCompositeOperation = 'lighter';
+  let sol = g.createRadialGradient(sx, sy, 0, sx, sy, 430);
+  sol.addColorStop(0, 'rgba(255,236,190,0.85)');
+  sol.addColorStop(0.35, 'rgba(255,190,110,0.35)');
+  sol.addColorStop(1, 'rgba(255,150,80,0)');
+  g.fillStyle = sol; g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'source-over';
+  /* nubes largas, encendidas por debajo */
+  const cNube = col.medio.clone().lerp(col.fuego, 0.45);
+  for (let k = 0; k < 9; k++) {
+    const cx = ruido(k * 3.3 + 1) * W, cy = H * (0.4 + ruido(k * 5.1 + 2) * 0.36), w = 110 + ruido(k * 7.7) * 170;
+    g.fillStyle = rgba(cNube, 0.26);
+    for (let j = 0; j < 5; j++) {
+      g.beginPath(); g.ellipse(cx + (j - 2) * w * 0.3, cy + (ruido(k * 11 + j) - 0.5) * 12, w * 0.4, 8 + ruido(k + j * 3.1) * 9, 0, 0, Math.PI * 2); g.fill();
+    }
+    g.fillStyle = 'rgba(255,214,150,0.28)';
+    g.beginPath(); g.ellipse(cx, cy + 9, w * 0.72, 4.5, 0, 0, Math.PI * 2); g.fill();
+  }
+  /* capas de silueta */
+  const d = {
+    rect(x, y0, w, h) { g.fillRect(X(x - w / 2), Y(y0 + h), w * PXM, h * PYM); },
+    tri(x, y0, w, h) { g.beginPath(); g.moveTo(X(x - w / 2), Y(y0)); g.lineTo(X(x), Y(y0 + h)); g.lineTo(X(x + w / 2), Y(y0)); g.closePath(); g.fill(); },
+    cup(x, y0, r) { g.beginPath(); g.ellipse(X(x), Y(y0), r * PXM, r * PYM, 0, Math.PI, 0); g.closePath(); g.fill(); },
+  };
+  const capa = (base, amp, frec, semilla, claridad, adorno, pasoAd) => {
+    const alt = x => Math.max(0.5, base + amp * (0.5 + 0.3 * Math.sin(x * frec + semilla) + 0.2 * Math.sin(x * frec * 2.3 + semilla * 1.7) + 0.12 * Math.sin(x * frec * 5.1 + semilla * 3.1)));
+    g.fillStyle = css(col.sombra.clone().lerp(col.bruma, claridad));
+    g.beginPath(); g.moveTo(0, H);
+    for (let px = 0; px <= W; px += 8) g.lineTo(px, Y(alt(px / W * ANCHO_F - ANCHO_F / 2)));
+    g.lineTo(W, H); g.closePath(); g.fill();
+    if (adorno) {
+      let k = 0;
+      for (let x = -ANCHO_F / 2 + 1; x < ANCHO_F / 2; x += pasoAd, k++) {
+        const xx = x + (ruido(k * 2.9 + semilla) - 0.5) * pasoAd * 0.5;
+        adorno(d, xx, alt(xx), ruido(k * 6.3 + semilla));
+      }
+    }
+  };
+  capa(9, 22, 0.11, 1.3, 0.72, null, 0);
+  capa(6, 12, 0.19, 4.1, 0.5, null, 0);
+  capa(4.5, 5, 0.3, 7.7, 0.26, ADORNOS[nombre] || ADORNOS.pradera, PASO_ADORNO[nombre] || 8);
+  /* bruma en la base: las siluetas se funden con el horizonte */
+  const br = g.createLinearGradient(0, Y(26), 0, Y(3));
+  br.addColorStop(0, rgba(col.bruma, 0));
+  br.addColorStop(1, rgba(col.bruma, 0.92));
+  g.fillStyle = br; g.fillRect(0, Y(26), W, H - Y(26));
+  /* la luz del sol se derrama sobre las capas */
+  g.globalCompositeOperation = 'lighter';
+  sol = g.createRadialGradient(sx, sy, 0, sx, sy, 260);
+  sol.addColorStop(0, 'rgba(255,226,170,0.4)');
+  sol.addColorStop(1, 'rgba(255,170,90,0)');
+  g.fillStyle = sol; g.fillRect(0, 0, W, H);
+  return textura(c);
+}
+
+/* Risco del primer plano: una masa oscura de roca redondeada con la cima plana. */
+function geoRisco() {
+  const o = new Obra(), A = ALTO_RISCO, c1 = 0x3E3440, c2 = 0x54424C, c3 = 0x2C2430;
+  o.cil(0.85, 2.0, A, c1, 0, 0, 0, 10);
+  o.bola(1.2, c2, 1.0, 0.8, 0.9, 0.9);
+  o.bola(1.2, c3, -1.3, 0.9, 0.8, 1.0);
+  o.bola(1.0, c2, 0.1, 0.7, 1.6, 0.9);
+  o.bola(0.75, c3, -0.75, A - 0.75, 0.5, 0.9);
+  o.bola(0.6, c2, 0.55, A - 0.9, 0.75, 0.8);
+  return o.unir();
+}
+
+/* Material del héroe: su textura a todo color, reflejo del entorno y LUZ DE RETRATO en el shader
+   (direcciones en espacio de vista: x derecha, y arriba, z hacia el espectador):
+   - principal cálida y suave desde delante-derecha (medio Lambert al cuadrado) con un brillo especular;
+   - relleno frío y flojo desde la izquierda;
+   - borde dorado en los cantos de arriba y de los lados (el contraluz del portal). */
+const U_PRINCIPAL = { value: new THREE.Vector3(0.55, 0.42, 0.72).normalize() };
+const U_PRINCIPAL_C = { value: new THREE.Color(1.0, 0.86, 0.68).multiplyScalar(0.8) };
+const U_RELLENO = { value: new THREE.Vector3(-0.78, 0.12, 0.5).normalize() };
+const U_RELLENO_C = { value: new THREE.Color(0.42, 0.56, 0.95).multiplyScalar(0.22) };
+const U_BORDE = { value: new THREE.Color(0xFFC060).multiplyScalar(1.1) };
+const U_LADO = { value: new THREE.Vector3(0.35, 0.7, -0.45).normalize() };
+function matHeroe(map) {
+  const m = new THREE.MeshStandardMaterial({ map: map || null, color: 0xffffff, roughness: 0.46, metalness: 0.16, envMapIntensity: 1.25 });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uPrincipal = U_PRINCIPAL;
+    sh.uniforms.uPrincipalC = U_PRINCIPAL_C;
+    sh.uniforms.uRelleno = U_RELLENO;
+    sh.uniforms.uRellenoC = U_RELLENO_C;
+    sh.uniforms.uBorde = U_BORDE;
+    sh.uniforms.uLado = U_LADO;
+    sh.fragmentShader = 'uniform vec3 uPrincipal;\nuniform vec3 uPrincipalC;\nuniform vec3 uRelleno;\nuniform vec3 uRellenoC;\nuniform vec3 uBorde;\nuniform vec3 uLado;\n'
+      + sh.fragmentShader.replace('#include <opaque_fragment>',
+        'vec3 hVista = normalize( vViewPosition );\n'
+        + '\tfloat hCanto = 1.0 - clamp( dot( hVista, normal ), 0.0, 1.0 );\n'
+        + '\toutgoingLight = max( mix( vec3( dot( outgoingLight, vec3( 0.299, 0.587, 0.114 ) ) ), outgoingLight, 1.18 ), vec3( 0.0 ) );\n'
+        + '\tfloat hPrin = clamp( dot( normal, uPrincipal ) * 0.6 + 0.4, 0.0, 1.0 );\n'
+        + '\toutgoingLight += diffuseColor.rgb * uPrincipalC * ( hPrin * hPrin );\n'
+        + '\tfloat hRell = clamp( dot( normal, uRelleno ) * 0.5 + 0.5, 0.0, 1.0 );\n'
+        + '\toutgoingLight += diffuseColor.rgb * uRellenoC * hRell;\n'
+        + '\tfloat hEsp = pow( max( dot( normal, normalize( uPrincipal + hVista ) ), 0.0 ), 28.0 );\n'
+        + '\toutgoingLight += uPrincipalC * ( hEsp * 0.22 );\n'
+        + '\tfloat hLado = clamp( 0.5 + 0.7 * dot( normal, uLado ), 0.0, 1.0 );\n'
+        + '\toutgoingLight += uBorde * ( smoothstep( 0.5, 0.95, hCanto ) * hLado );\n'
+        + '\t#include <opaque_fragment>');
+  };
+  m.customProgramCacheKey = () => 'portada-heroe-retrato';
+  return m;
+}
+
+/* Una unidad de un modelo cocido con giro libre (q) y aplastamiento. */
+function posar(h, fase, x, y, z, q, sxz, sy) {
+  if (!h || !h.mallas || !h.n) return;
+  const m = h.mallas[Math.floor((((fase % 1) + 1) % 1) * h.n) % h.n];
+  if (!m || m.count >= h.max) return;
+  _m.compose(_p.set(x, y, z), q, _s.set(sxz, sy, sxz));
+  m.setMatrixAt(m.count++, _m);
+}
+/* Piezas de equipo (mallas instanciadas que comparten matriz) con el mismo giro; (ox, oz) = eje de la cabeza. */
+function equipar(mallas, x, y, z, q, esc, ox, oz) {
+  if (!mallas || !mallas.length) return;
+  _p.set(ox * esc, 0, oz * esc).applyQuaternion(q);
+  _p.x += x; _p.y += y; _p.z += z;
+  _m.compose(_p, q, _s.set(esc, esc, esc));
+  for (const malla of mallas) {
+    const max = malla.userData.max || 0;
+    if (malla.count < max) malla.setMatrixAt(malla.count++, _m);
+  }
+}
+
+/* Estelas luminosas: n cintas que miran a la cámara y recorren una curva (Bézier cuadrática).
+   Una sola geometría y una sola llamada de dibujo. */
+class Estelas {
+  constructor(n, padre) {
+    this.n = n;
+    const S = SEG_ESTELA, nv = n * S * 2;
+    this.pos = new Float32Array(nv * 3);
+    this.col = new Float32Array(nv * 3);
+    const uv = new Float32Array(nv * 2), idx = [];
+    for (let r = 0; r < n; r++) for (let i = 0; i < S; i++) {
+      const b = (r * S + i) * 2;
+      uv[b * 2] = 0; uv[b * 2 + 1] = i / (S - 1);
+      uv[b * 2 + 2] = 1; uv[b * 2 + 3] = i / (S - 1);
+      if (i < S - 1) idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+    const geo = new THREE.BufferGeometry();
+    this.aPos = new THREE.BufferAttribute(this.pos, 3); this.aPos.setUsage(THREE.DynamicDrawUsage);
+    this.aCol = new THREE.BufferAttribute(this.col, 3); this.aCol.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', this.aPos);
+    geo.setAttribute('color', this.aCol);
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    this.malla = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      map: texCinta(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, fog: false, side: THREE.DoubleSide,
+    }));
+    this.malla.frustumCulled = false;
+    this.malla.renderOrder = 4;
+    padre.add(this.malla);
+    this.vuelos = [];
+    for (let r = 0; r < n; r++) {
+      this.vuelos.push({
+        activo: false, enVuelo: false, llego: false, limpio: true, t: 0, dur: 1, ancho: 0.1, estrella: 1, grande: false,
+        A: new THREE.Vector3(), B: new THREE.Vector3(), C: new THREE.Vector3(), cabeza: new THREE.Vector3(),
+        color: new THREE.Color(),
+      });
+    }
+  }
+  borrar(r) {
+    const b0 = r * SEG_ESTELA * 6;
+    this.pos.fill(0, b0, b0 + SEG_ESTELA * 6);
+    this.vuelos[r].limpio = true;
+  }
+  /* Devuelve el vuelo r para rellenar A, B y C. */
+  lanzar(r, dur, ancho, color, retraso, estrella, grande) {
+    const f = this.vuelos[r];
+    if (!f) return null;
+    f.activo = true; f.enVuelo = false; f.llego = false; f.t = -retraso; f.dur = dur; f.ancho = ancho;
+    f.estrella = estrella; f.grande = !!grande;
+    f.color.copy(color);
+    this.borrar(r);
+    return f;
+  }
+  parar() {
+    for (let r = 0; r < this.n; r++) { this.vuelos[r].activo = false; this.vuelos[r].enVuelo = false; this.borrar(r); }
+    this.aPos.needsUpdate = true;
+  }
+  actualizar(dt, cam, alfa, alLlegar) {
+    const P = this.pos, C = this.col, S = SEG_ESTELA;
+    for (let r = 0; r < this.n; r++) {
+      const f = this.vuelos[r], b0 = r * S * 6;
+      if (!f.activo) { if (!f.limpio) this.borrar(r); continue; }
+      f.t += dt;
+      const s = f.t / f.dur;
+      if (s <= 0) continue;
+      if (s >= 1 && !f.llego) { f.llego = true; f.enVuelo = false; if (alLlegar) alLlegar(f); }
+      if (s >= 1 + LARGO_ESTELA) { f.activo = false; this.borrar(r); continue; }
+      f.limpio = false;
+      const s1 = Math.min(1, s), s0 = Math.min(s1, Math.max(0, s - LARGO_ESTELA));
+      for (let i = 0; i < S; i++) {
+        const k = i / (S - 1), w = s0 + (s1 - s0) * k, u = 1 - w;
+        _a.copy(f.A).multiplyScalar(u * u).addScaledVector(f.B, 2 * u * w).addScaledVector(f.C, w * w);
+        _n.subVectors(f.B, f.A).multiplyScalar(2 * u);
+        _b.subVectors(f.C, f.B);
+        _n.addScaledVector(_b, 2 * w);
+        _b.subVectors(_a, cam.position);
+        _c3.crossVectors(_n, _b);
+        const l = _c3.length(), an = l > 1e-6 ? f.ancho * (0.25 + 0.75 * k) / l : 0;
+        const o = b0 + i * 6, br = k * k * alfa;
+        P[o] = _a.x + _c3.x * an; P[o + 1] = _a.y + _c3.y * an; P[o + 2] = _a.z + _c3.z * an;
+        P[o + 3] = _a.x - _c3.x * an; P[o + 4] = _a.y - _c3.y * an; P[o + 5] = _a.z - _c3.z * an;
+        C[o] = C[o + 3] = f.color.r * br; C[o + 1] = C[o + 4] = f.color.g * br; C[o + 2] = C[o + 5] = f.color.b * br;
+      }
+      f.cabeza.copy(_a);
+      f.enVuelo = s < 1;
+    }
+    this.aPos.needsUpdate = true;
+    this.aCol.needsUpdate = true;
+  }
+}
+
+/* Ajuste de la maquetación del menú para esta composición (una hoja propia; va después de la de index.html). */
+function estilo() {
+  try {
+    if (document.getElementById('portada-css')) return;
+    const st = document.createElement('style');
+    st.id = 'portada-css';
+    st.textContent = '.p-jugar{top:75%}'
+      + '#menu::before{background:radial-gradient(95% 28% at 50% 12%,rgba(10,8,30,.5),rgba(10,8,30,0) 78%),'
+      + 'linear-gradient(180deg,rgba(8,6,24,.5) 0%,rgba(8,6,24,0) 26%,rgba(8,6,24,0) 66%,rgba(8,6,24,.72) 100%)}'
+      + '@media (max-height:700px){.p-jugar{top:72%}}';
+    document.head.appendChild(st);
+  } catch (err) { /* sin ajuste: el menú queda como estaba */ }
+}
+
+export class Portada {
+  constructor(escena, vista) {
+    this.esc = escena; this.vista = vista;
+    this.activa = false; this.saliendo = false; this.t = 0;
+    this.g0 = null;                         /* luz y niebla de la partida, para devolverlas al salir */
+    this.cMia = new THREE.Color(0x06323C); this.cEnemiga = new THREE.Color(0x3A0A14);
+    this.cLuz = new THREE.Color(0xFFD9A0); this.cBruma = new THREE.Color(0xFFD2A0);
+    this.cEstelaT = new THREE.Color(0x9FF0FF); this.cEstelaH = new THREE.Color(0xFFD98A);
+    this.biomaFondo = null;
+    estilo();
+    const sc = escena.escena;
+
+    this.grupo = new THREE.Group();
+    this.grupo.visible = false;
+    sc.add(this.grupo);
+
+    /* ---- Fondo: telón pintado (la textura se hace al entrar, según el bioma) ---- */
+    this.fondo = new THREE.Mesh(new THREE.PlaneGeometry(ANCHO_F, ALTO_F),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, transparent: true, depthWrite: false }));
+    this.fondo.position.set(0, ALTO_F / 2, Z_FONDO);
+    this.fondo.frustumCulled = false;
+    this.fondo.renderOrder = -1;
+    this.fondo.visible = false;
+    this.grupo.add(this.fondo);
+
+    /* Rayos cálidos que salen de la boca del portal. */
+    this.rayos = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+      map: texRayos(), color: 0xFFD9A0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    }));
+    this.rayos.position.set(0, 3.2, Z_PORTAL + 2.2);
+    this.rayos.scale.setScalar(48);
+    this.rayos.renderOrder = 2;
+    this.rayos.frustumCulled = false;
+    this.grupo.add(this.rayos);
+
+    /* La horda: una corriente que sale del portal y avanza por la calzada. */
+    this.horda = [];
+    for (let k = 0; k < H_FILAS * H_COLS; k++) {
+      const fila = Math.floor(k / H_COLS), col = k % H_COLS;
+      this.horda.push({
+        tipo: (k + fila) % 2, k,
+        x: (col - (H_COLS - 1) / 2) * 0.92 + (ruido(k * 2.3) - 0.5) * 0.5 + (fila % 2 ? 0.22 : -0.22),
+        base: fila * H_PASO + ruido(k * 4.1) * 1.2, fase: ruido(k * 9.7), talla: 0.9 + ruido(k * 1.3) * 0.3,
+      });
+    }
+
+    /* La tropa: cada arquero suelta con un pequeño retraso propio. */
+    this.tropa = TROPA.map((s, i) => ({ r: s[0], x: s[1], z: s[2], k: i, ret: 0.03 + ruido(i * 3.7 + 1) * 0.28 }));
+
+    /* Estelas: la 0 es la flecha del héroe; el resto, la andanada de la tropa. */
+    this.estelas = new Estelas(1 + this.tropa.length, this.grupo);
+
+    /* Polvo dorado y brasas (una sola nube de puntos con color por punto). */
+    const pos = new Float32Array(N_POLVO * 3), col = new Float32Array(N_POLVO * 3);
+    this.polvoVel = new Float32Array(N_POLVO);
+    for (let i = 0; i < N_POLVO; i++) {
+      const brasa = i % 3 === 2;
+      pos[i * 3] = -14 + ruido(i * 1.9 + 4) * 24;
+      pos[i * 3 + 1] = 0.3 + ruido(i * 3.7 + 5) * 12.5;
+      pos[i * 3 + 2] = -36 + ruido(i * 6.1 + 6) * 46;
+      this.polvoVel[i] = brasa ? 0.6 + ruido(i * 8.3) * 0.9 : 0.1 + ruido(i * 8.3) * 0.22;
+      col[i * 3] = 1; col[i * 3 + 1] = brasa ? 0.42 : 0.8; col[i * 3 + 2] = brasa ? 0.12 : 0.45;
+    }
+    const gp = new THREE.BufferGeometry();
+    this.polvoPos = new THREE.BufferAttribute(pos, 3);
+    this.polvoPos.setUsage(THREE.DynamicDrawUsage);
+    gp.setAttribute('position', this.polvoPos);
+    gp.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    this.polvo = new THREE.Points(gp, new THREE.PointsMaterial({
+      map: texMota(), color: 0xffffff, vertexColors: true, size: 0.17, sizeAttenuation: true,
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    }));
+    this.polvo.frustumCulled = false;
+    this.polvo.renderOrder = 3;
+    this.grupo.add(this.polvo);
+
+    /* ---- Primer plano: risco y héroe (el héroe se carga la primera vez que se enseña la portada) ---- */
+    this.primer = new THREE.Group();
+    this.primer.position.set(HEROE_X, 0, HEROE_Z);
+    this.grupo.add(this.primer);
+    try {
+      const risco = new THREE.Mesh(geoRisco(), new THREE.MeshLambertMaterial({ vertexColors: true }));
+      risco.frustumCulled = false;
+      this.primer.add(risco);
+    } catch (err) { console.warn('portada sin risco', err); }
+
+    /* Arco del alba: el modelo del revelado. Se engancha al hueso de la mano al cargar el héroe. */
+    this.arco = null;
+    try {
+      this.arco = construirArco(4);
+      this.arco.visible = true;
+    } catch (err) { console.warn('portada: no se pudo construir el arco del alba', err); }
+    this.agarre = null;          /* nodo cuya posición de mundo es la empuñadura (el hueso de la mano) */
+    this.frente = new THREE.Vector3(Math.sin(GIRO_FRENTE), 0, Math.cos(GIRO_FRENTE));   /* hacia dónde apunta */
+    this.apunta = this.frente.clone();
+    this.arcoPos = new THREE.Vector3(HEROE_X, ALTO_RISCO + HEROE_ALTO * 0.7, HEROE_Z).addScaledVector(this.frente, 0.6);
+    this.arcoY = new THREE.Vector3(0, 1, 0);
+
+    this.heroe = null; this.mixer = null; this.pidiendo = false; this.avisado = false;
+    this.acPausa = null; this.acTensa = null; this.acApunta = null; this.acSuelta = null; this.acActual = null;
+    this.dTensa = 0.9; this.dSuelta = 0.7;
+
+    /* Bucle: 0 = pausa heroica, 1 = tensa, 2 = apunta, 3 = suelta. */
+    this.fase = 0; this.tFase = 0; this.disparado = false; this.cargando = false; this.tDisparo = 1e9;
+    this.temblor = 0;
+    this._alLlegar = f => this.impacto(f);
+  }
+
+  /* Engancha el arco al hueso de la mano y ajusta UNA vez su giro, tamaño y desfase locales con la pose
+     de apuntar ya aplicada (el héroe aún sin girar ni colgar de la escena: su «mundo» es su espacio local).
+     Devuelve hacia dónde apunta el brazo del arco en ese espacio. Nunca deja el arco oculto. */
+  montarArco(heroe, mano, origen) {
+    const d = new THREE.Vector3(0, 0, 1), arco = this.arco;
+    const escH = heroe.scale.x || 1;
+    if (!arco) {
+      console.warn('portada: el héroe sale sin arco porque no se pudo construir el modelo');
+      this.agarre = mano || heroe;
+      return d;
+    }
+    arco.visible = true;
+    if (!mano) {
+      console.warn('portada: el modelo no tiene handslot.l / hand.l; el arco va fijo delante del pecho');
+      arco.scale.setScalar(ESC_ARCO / escH);
+      arco.rotation.set(0, Math.PI / 2, 0);
+      arco.position.set(0.28 / escH, HEROE_ALTO * 0.66 / escH, 0.55 / escH);
+      heroe.add(arco);
+      this.agarre = arco;
+      return d;
+    }
+    /* Primero se engancha (ya es visible y sigue a la mano); después se afina. */
+    mano.add(arco);
+    this.agarre = mano;
+    arco.position.set(0, 0, 0);
+    arco.quaternion.identity();
+    arco.scale.setScalar(ESC_ARCO / escH);
+    try {
+      heroe.updateMatrixWorld(true);
+      const pB = new THREE.Vector3(), qB = new THREE.Quaternion(), sB = new THREE.Vector3();
+      mano.matrixWorld.decompose(pB, qB, sB);
+      const s = (Math.abs(sB.x) + Math.abs(sB.y) + Math.abs(sB.z)) / 3;
+      if (!(s > 1e-5) || !Number.isFinite(s)) throw new Error('escala del hueso no válida: ' + s);
+      const escL = ESC_ARCO / s;
+      if (origen) {
+        _n.subVectors(pB, _b.setFromMatrixPosition(origen.matrixWorld));
+        const l = _n.length();
+        if (l > 1e-4) {
+          _n.multiplyScalar(1 / l);
+          _n.y = entre(_n.y, -0.2, 0.2);
+          if (Math.hypot(_n.x, _n.z) > 0.35) d.copy(_n).normalize();
+          else console.warn('portada: el brazo del arco no queda tendido en la pose de apuntar; se usa el frente del modelo');
+        }
+      }
+      /* Arco de armas.js: palas en ±y, panza en −x (hacia donde vuela la flecha), cuerda en +x. */
+      _x.copy(d).negate();
+      _y.copy(ARRIBA).addScaledVector(_x, -ARRIBA.dot(_x)).normalize();
+      _z.crossVectors(_x, _y);
+      const qW = new THREE.Quaternion().setFromRotationMatrix(_mat.makeBasis(_x, _y, _z));
+      const qL = qB.clone().invert().multiply(qW);
+      if (![qL.x, qL.y, qL.z, qL.w].every(Number.isFinite)) throw new Error('giro local no válido');
+      arco.quaternion.copy(qL);
+      arco.scale.setScalar(escL);
+      /* la empuñadura (x = −panza en el arco) cae justo en el hueso */
+      arco.position.set(PANZA_ARCO * escL, 0, 0).applyQuaternion(qL);
+    } catch (err) {
+      console.warn('portada: no se pudo ajustar el arco a la mano; queda enganchado sin ajuste fino', err);
+    }
+    return d;
+  }
+
+  /* Carga el Ranger (clonado: el original lo usa el cocido del campeón), sus animaciones de arco y de
+     pausa, y le engancha el arco a la mano. */
+  async cargarHeroe() {
+    const g = await cargarGltf(URL_HEROE);
+    const clips = [];
+    for (const url of [URL_ANIM, URL_GENERAL]) {
+      try {
+        const a = await cargarGltf(url);
+        for (const c of (a.animations || [])) clips.push(c);
+      } catch (err) { console.warn('portada: sin animaciones de ' + url, err); }
+    }
+    const raiz = SkeletonUtils.clone(g.scene);
+    const mats = new Map(), nodos = [];
+    raiz.traverse(o => {
+      if (!o.isMesh) { nodos.push(o); return; }
+      o.frustumCulled = false;
+      if (ES_ARMA.test(o.name || '')) { o.visible = false; return; }
+      const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+      const map = (mat && mat.map) || null, k = map ? map.uuid : '-';
+      if (!mats.has(k)) mats.set(k, matHeroe(map));
+      o.material = mats.get(k);
+    });
+    raiz.updateMatrixWorld(true);
+    let alto = 2.4, minY = 0;
+    try {
+      const caja = new THREE.Box3().setFromObject(raiz), h = caja.max.y - caja.min.y;
+      if (h > 0.3 && h < 30) { alto = h; minY = caja.min.y; }
+    } catch (err) { /* medida por defecto */ }
+    const heroe = new THREE.Group();
+    raiz.position.y = -minY;
+    heroe.add(raiz);
+    heroe.scale.setScalar(HEROE_ALTO / alto);
+    heroe.position.set(0, ALTO_RISCO, 0);
+
+    const mixer = new THREE.AnimationMixer(raiz);
+    const clip = nombres => { for (const n of nombres) { const c = clips.find(x => x.name === n); if (c) return c; } return null; };
+    const cTensa = clip(CLIPS_TENSA) || clips.find(c => /bow.*draw/i.test(c.name)) || null;
+    const cApunta = clip(CLIPS_APUNTA) || clips.find(c => /bow.*(aim|idle)/i.test(c.name)) || null;
+    const cSuelta = clip(CLIPS_SUELTA) || clips.find(c => /bow.*(release|shoot)/i.test(c.name)) || null;
+    const cPausa = clip(CLIPS_PAUSA) || clips.find(c => /^idle/i.test(c.name)) || cApunta || clips[0] || null;
+    if (!cTensa || !cApunta || !cSuelta) {
+      console.warn('portada: faltan clips de arco (tensar/apuntar/soltar). Disponibles: ' + clips.map(c => c.name).join(', '));
+    }
+    this.acPausa = cPausa ? mixer.clipAction(cPausa) : null;
+    this.acTensa = cTensa ? mixer.clipAction(cTensa) : null;
+    this.acApunta = cApunta ? mixer.clipAction(cApunta) : null;
+    this.acSuelta = cSuelta ? mixer.clipAction(cSuelta) : null;
+    this.dTensa = cTensa ? entre(cTensa.duration, 0.5, 2.2) : 0.9;
+    this.dSuelta = cSuelta ? entre(cSuelta.duration, 0.45, 1.6) : 0.7;
+
+    /* Pose de apuntar para medir: qué mano lleva el arco y hacia dónde apunta su brazo. */
+    const acPose = this.acApunta || this.acPausa;
+    if (acPose) { acPose.play(); mixer.setTime(0.05); }
+    heroe.updateMatrixWorld(true);
+    const busca = (...res) => { for (const re of res) { const b = nodos.find(h => re.test(h.name || '')); if (b) return b; } return null; };
+    const mI = busca(/^handslot[._ ]?l$/i, /^hand[._ ]?l$/i), mD = busca(/^handslot[._ ]?r$/i, /^hand[._ ]?r$/i);
+    const cab = busca(/^head$/i, /head/i);
+    let mano = mI || mD, izq = !!mI;
+    if (mI && mD && cab && this.acApunta) { /* por norma la izquierda; la derecha solo si es claramente la tendida */
+      _c3.setFromMatrixPosition(cab.matrixWorld);
+      const dI = _a.setFromMatrixPosition(mI.matrixWorld).distanceTo(_c3);
+      const dD = _a.setFromMatrixPosition(mD.matrixWorld).distanceTo(_c3);
+      if (dD > dI * 1.3) { mano = mD; izq = false; }
+    }
+    const origen = (izq ? busca(/^upperarm[._ ]?l$/i, /^shoulder[._ ]?l$/i) : busca(/^upperarm[._ ]?r$/i, /^shoulder[._ ]?r$/i))
+      || busca(/^chest$/i, /^spine/i) || cab;
+    const d = this.montarArco(heroe, mano, origen);
+    if (acPose) acPose.stop();
+
+    /* Giro del héroe: lo que apunta su brazo queda mirando a la cámara, desviado hacia el centro. */
+    heroe.rotation.y = GIRO_FRENTE - Math.atan2(d.x, d.z);
+    const cosP = Math.sqrt(Math.max(0, 1 - d.y * d.y));
+    this.frente.set(Math.sin(GIRO_FRENTE) * cosP, d.y, Math.cos(GIRO_FRENTE) * cosP).normalize();
+    this.apunta.copy(this.frente);
+
+    this.primer.add(heroe);
+    this.mixer = mixer;
+    this.heroe = heroe;
+    this.acActual = null;
+    this._poner(this.acPausa, false, 0);
+  }
+
+  /* Cambia de animación con un fundido corto. */
+  _poner(ac, unaVez, fundido = 0.18) {
+    if (!ac || !this.mixer) return;
+    const previa = this.acActual;
+    ac.reset();
+    ac.setLoop(unaVez ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
+    ac.clampWhenFinished = !!unaVez;
+    if (previa && previa !== ac && fundido > 0) { previa.fadeOut(fundido); ac.fadeIn(fundido); }
+    else if (previa && previa !== ac) previa.stop();
+    ac.play();
+    this.acActual = ac;
+  }
+
+  /* Deja la vista limpia, pone al jefe en el portal, guarda luz y niebla de partida y enciende lo propio. */
+  entrar() {
+    const v = this.vista, E = this.esc;
+    v.reiniciar();
+    for (const g of v.cofres) g.visible = false;
+    for (const g of v.barriles) g.visible = false;
+    v.flechas.count = 0;
+    v.marcos.count = 0; v.placas.count = 0; v.barrido.count = 0; v.nMarcos = 0;
+    for (const p of v.paneles.values()) p.count = 0;
+    this.activa = true;
+    this.saliendo = false;
+    if (!this.g0) {
+      this.g0 = {
+        hemiI: E.hemi.intensity, hemiC: E.hemi.color.clone(), solI: E.sol.intensity,
+        env: E.escena.environmentIntensity,
+        fogC: E.escena.fog.color.clone(), fogN: E.escena.fog.near, fogF: E.escena.fog.far,
+      };
+    }
+    this.grupo.visible = true;
+    this.primer.position.y = 0;
+
+    /* Colores del bioma: luz del portal, bruma del horizonte y telón de fondo. */
+    let nombre = 'pradera';
+    try {
+      const id = (window.__juego && window.__juego.nivel) || 1;
+      nombre = NIVELES[Math.max(0, Math.min(NIVELES.length - 1, id - 1))].bioma;
+    } catch (err) { /* pradera */ }
+    try {
+      const A = arteBioma(nombre), B = BIOMAS[nombre] || BIOMAS.pradera;
+      this.cLuz.copy(LUZ_CALIDA).lerp(new THREE.Color(bocaPortal(nombre)[1]), 0.3);
+      this.cBruma.set(0xFFD2A0).lerp(new THREE.Color(B.cielo), 0.22);
+      if (this.biomaFondo !== nombre) {
+        const tex = texFondo(nombre, {
+          alto: new THREE.Color(0x1A1446).lerp(new THREE.Color(A.cieloAlto), 0.22),
+          medio: new THREE.Color(0x8A3470).lerp(new THREE.Color(B.cielo), 0.15),
+          fuego: new THREE.Color(0xFF8A48).lerp(this.cLuz, 0.3),
+          bruma: this.cBruma.clone(),
+          sombra: new THREE.Color(0x2A1A3A).lerp(new THREE.Color(A.sombra), 0.25),
+        });
+        const mat = this.fondo.material;
+        if (mat.map) mat.map.dispose();
+        mat.map = tex;
+        mat.needsUpdate = true;
+        this.fondo.visible = true;
+        this.biomaFondo = nombre;
+      }
+    } catch (err) { console.warn('portada sin telón de fondo', err); }
+    this.rayos.material.color.copy(this.cLuz);
+
+    if (v.jefe) {
+      try {
+        v.jefe.objeto.visible = true;
+        v.jefe.objeto.rotation.set(0, 0, 0);
+        v.accionJefe(['IdleBattle', 'IdleNormal', 'WalkFWD', 'Walk', 'WalkFront'], false);
+      } catch (err) { console.warn('portada sin jefe', err); }
+    }
+
+    /* Bucle del disparo: empieza en la pausa heroica y el primer tiro llega pronto. */
+    this.fase = 0; this.tFase = T_PAUSA - 0.9; this.disparado = false; this.cargando = false; this.tDisparo = 1e9;
+    this.temblor = 0;
+    this.estelas.parar();
+    if (this.heroe) this._poner(this.acPausa, false);
+    else if (!this.pidiendo) {
+      this.pidiendo = true;
+      this.cargarHeroe().catch(err => console.warn('portada sin héroe', err));
+    }
+  }
+
+  /* Se acaba la portada: se retira lo suyo y vuelven la luz, la niebla y la cámara de partida. */
+  cerrar() {
+    if (!this.activa) return;
+    const E = this.esc, g = this.g0;
+    this.activa = false;
+    this.saliendo = false;
+    this.grupo.visible = false;
+    this.estelas.parar();
+    E.sol.color.copy(SOL_NORMAL);
+    E.sol.position.set(SOL_POS[0], SOL_POS[1], SOL_POS[2]);
+    if (g) {
+      E.hemi.intensity = g.hemiI;
+      E.hemi.color.copy(g.hemiC);
+      E.sol.intensity = g.solI;
+      E.escena.environmentIntensity = g.env;
+      E.escena.fog.color.copy(g.fogC);
+      E.escena.fog.near = g.fogN;
+      E.escena.fog.far = g.fogF;
+    }
+    this.g0 = null;
+    E.camX = 0;
+    this.vista.reiniciar();   /* para la animación del jefe, lo esconde y devuelve el campo de la cámara */
+  }
+
+  /* Avanza el bucle pausa → tensa → apunta → suelta. */
+  ciclo(dt) {
+    this.tFase += dt;
+    this.tDisparo += dt;
+    if (this.fase === 0) {
+      if (this.tFase >= T_PAUSA && !this.saliendo) {
+        this.fase = 1; this.tFase = 0; this.cargando = true;
+        this._poner(this.acTensa, true, 0.22);
+      }
+    } else if (this.fase === 1) {
+      if (this.tFase >= this.dTensa) {
+        this.fase = 2; this.tFase = 0;
+        this._poner(this.acApunta, false, 0.15);
+      }
+    } else if (this.fase === 2) {
+      if (this.tFase >= T_APUNTA) {
+        this.fase = 3; this.tFase = 0; this.disparado = false;
+        this._poner(this.acSuelta, true, 0.06);
+      }
+    } else {
+      if (!this.disparado && this.tFase >= T_SUELTA) {
+        this.disparado = true; this.cargando = false; this.tDisparo = 0;
+        if (!this.saliendo) this.andanada();
+      }
+      if (this.tFase >= this.dSuelta) {
+        this.fase = 0; this.tFase = 0;
+        this._poner(this.acPausa, false, 0.3);
+      }
+    }
+  }
+
+  /* El héroe suelta su flecha HACIA LA CÁMARA (pasa rozándola por la derecha) y, con él, toda la tropa. */
+  andanada() {
+    const E = this.estelas, v = this.vista, cam = this.esc.camara;
+    let f = E.lanzar(0, 0.46, 0.15, this.cEstelaH, 0, 2.6, true);
+    if (f) {
+      f.A.copy(this.arcoPos);
+      f.C.set(cam.position.x + 0.42, cam.position.y - 0.22, cam.position.z + 1.6);
+      /* sale en la dirección del arco y se cierra hacia la cámara; si el arco no mira hacia ella, recta */
+      _a.subVectors(f.C, f.A);
+      const dir = this.apunta.dot(_a) > 0 ? this.apunta : this.frente;
+      if (dir.dot(_a) > 0) f.B.copy(f.A).addScaledVector(dir, 2.6);
+      else f.B.copy(f.A).addScaledVector(_a, 0.5);
+    }
+    v.flash(this.arcoPos.x, this.arcoPos.y, this.arcoPos.z, 2.6, 0.3, 0xFFF3C4);
+    for (let i = 0; i < this.tropa.length; i++) {
+      const s = this.tropa[i];
+      f = E.lanzar(i + 1, 1.0 + Math.random() * 0.3, 0.12, this.cEstelaT, s.ret, 0.9, false);
+      if (!f) continue;
+      f.A.set(s.x, 1.5, s.z - 0.4);
+      f.C.set(s.x * 0.5 + 0.5 + (Math.random() - 0.5) * 2.4, 0.6, -24.5 - Math.random() * 6);
+      f.B.set((f.A.x + f.C.x) / 2, 8.5 + Math.random() * 3.5, (f.A.z + f.C.z) / 2);
+    }
+  }
+
+  /* Una flecha luminosa llega: la del héroe pasa junto a la cámara (destello y temblor); las de la
+     tropa caen sobre la horda. */
+  impacto(f) {
+    const v = this.vista;
+    if (f.grande) {
+      const cam = this.esc.camara;
+      cam.getWorldDirection(_n);
+      _a.copy(cam.position).addScaledVector(_n, 2.6);
+      v.flash(_a.x + 0.5, _a.y - 0.15, _a.z, 1.9, 0.32, 0xFFF3C4);
+      v.flash(_a.x + 0.85, _a.y + 0.1, _a.z, 1.0, 0.45, 0xFFD98A);
+      this.temblor = Math.max(this.temblor, 0.5);
+      return;
+    }
+    const x = f.C.x, z = f.C.z;
+    v.flash(x, 0.9, z + 0.3, 2.2, 0.25, 0xBFF4FF);
+    v.chispas.soltar(x, 0.8, z, (Math.random() - 0.5) * 3, 2 + Math.random() * 3, 1 + Math.random() * 2, 0.4, 0.14, 0x9FF0FF);
+  }
+
+  dibujar(dt, u = 0) {
+    const v = this.vista, E = this.esc, cam = E.camara;
+    if (!this.activa) this.entrar();
+    if (v.calidadVista !== joyas.calidad) v.revestir();
+    v.t += dt;
+    this.t += dt;
+    const t = this.t, e = u * u * (3 - 2 * u), k1 = 1 - e, g0 = this.g0;
+    const ligera = joyas.calidad === 'ligera';
+
+    /* Cámara: travelling lento con un leve giro contrario; con u vuela a la posición de juego.
+       El temblor es el de la flecha del héroe al pasar junto al objetivo. */
+    this.temblor = Math.max(0, this.temblor - dt * 2.2);
+    const tt = this.temblor * this.temblor * k1 * 0.45;
+    const tx = (Math.random() - 0.5) * tt, ty = (Math.random() - 0.5) * tt;
+    const vaiven = Math.sin(t * 0.16);
+    const px = CAM_P[0] + vaiven * 0.28, py = CAM_P[1] + Math.sin(t * 0.23) * 0.07, pz = CAM_P[2] + Math.cos(t * 0.16) * 0.45;
+    cam.position.set(mezcla(px, CAM_J[0], e) + tx, mezcla(py, CAM_J[1], e) + ty, mezcla(pz, CAM_J[2], e));
+    cam.lookAt(_mira.set(mezcla(MIRA_P[0] - vaiven * 0.3, MIRA_J[0], e) + tx, mezcla(MIRA_P[1], MIRA_J[1], e) + ty, mezcla(MIRA_P[2], MIRA_J[2], e)));
+    cam.fov = mezcla(FOV_P, v.fov0 || 52, e);
+    cam.updateProjectionMatrix();
+
+    /* Luz de cine: sol cálido a contraluz, relleno frío y bajo, niebla abierta del color del horizonte. */
+    E.sol.color.copy(SOL_CALIDO).lerp(SOL_NORMAL, e);
+    E.sol.position.set(mezcla(SOL_CONTRA[0], SOL_POS[0], e), mezcla(SOL_CONTRA[1], SOL_POS[1], e), mezcla(SOL_CONTRA[2], SOL_POS[2], e));
+    if (g0) {
+      E.sol.intensity = g0.solI * mezcla(LUZ_SOL, 1, e);
+      E.hemi.intensity = g0.hemiI * mezcla(LUZ_RELLENO, 1, e);
+      E.hemi.color.copy(HEMI_FRIO).lerp(g0.hemiC, e);
+      if (typeof g0.env === 'number') E.escena.environmentIntensity = mezcla(LUZ_ENTORNO, g0.env, e);
+      E.escena.fog.color.copy(this.cBruma).lerp(g0.fogC, e);
+      E.escena.fog.near = mezcla(NIEBLA_P[0], g0.fogN, e);
+      E.escena.fog.far = mezcla(NIEBLA_P[1], g0.fogF, e);
+    }
+
+    for (const c of v.capas) c.empezar();
+    v.destellos.empezar(cam);
+    v.nSombras = 0;
+    for (const h of v.hordas) h.empezar();
+    for (const h of v.hEsc) h.empezar();
+    for (const m of v.eqTodo) m.count = 0;
+    const D = v.destellos;
+
+    if (u > 0 && !this.saliendo) { /* arranque de la transición: un fogonazo en el arco */
+      this.saliendo = true;
+      v.flash(this.arcoPos.x, this.arcoPos.y, this.arcoPos.z, 4, 0.45, 0xFFF3C4);
+    }
+
+    /* ---- Bucle del disparo ---- */
+    this.ciclo(dt);
+    const alzaG = this.fase === 1 ? suave(this.tFase / this.dTensa)
+      : (this.fase === 2 || (this.fase === 3 && !this.disparado)) ? 1 : 0;
+
+    /* ---- Primer plano: el héroe. El arco es hijo del hueso de su mano: aquí solo se LEE dónde está
+       (para los destellos y la salida de la flecha); nada de esto lo coloca ni lo esconde. ---- */
+    this.primer.position.y = -e * 7;
+    if (this.heroe && this.mixer) {
+      try {
+        this.mixer.update(dt);
+        this.primer.updateMatrixWorld(true);
+        if (this.agarre) this.arcoPos.setFromMatrixPosition(this.agarre.matrixWorld);
+        if (this.arco) {
+          this.arcoY.setFromMatrixColumn(this.arco.matrixWorld, 1).normalize();
+          this.apunta.setFromMatrixColumn(this.arco.matrixWorld, 0).normalize().negate();
+        }
+      } catch (err) {
+        if (!this.avisado) { this.avisado = true; console.warn('portada: fallo al animar al héroe (el arco sigue en su mano)', err); }
+      }
+      if (k1 > 0.05 && this.arco) {
+        const a = this.arcoPos, yv = this.arcoY, H = 0.55 * ESC_ARCO;
+        D.poner(a.x, a.y, a.z, (0.5 + 0.15 * Math.sin(t * 2.3) + alzaG * 1.1) * k1, t * 0.5, C_ORO);
+        D.poner(a.x + yv.x * H, a.y + yv.y * H, a.z + yv.z * H, 0.8 * Math.pow(Math.max(0, Math.sin(t * 2.1)), 6) * k1, t, C_HIELO);
+        D.poner(a.x - yv.x * H, a.y - yv.y * H, a.z - yv.z * H, 0.7 * Math.pow(Math.max(0, Math.sin(t * 2.1 + 2.2)), 6) * k1, -t, C_HIELO);
+      }
+    }
+
+    /* ---- Fondo: telón, rayos y destello del portal ---- */
+    this.fondo.material.opacity = k1;
+    this.rayos.material.opacity = (0.72 + 0.12 * Math.sin(t * 0.9)) * k1;
+    this.rayos.rotation.z = t * 0.04;
+    if (k1 > 0.05) D.poner(0, 3.4, Z_PORTAL + 3, (12 + 4 * Math.pow(Math.max(0, Math.sin(t * 0.8)), 3)) * k1, -t * 0.08, this.cLuz);
+
+    /* ---- Polvo dorado y brasas ---- */
+    this.polvo.material.opacity = 0.9 * k1;
+    this.polvo.geometry.setDrawRange(0, ligera ? 72 : N_POLVO);
+    if (dt > 0) {
+      const a = this.polvoPos.array;
+      for (let i = 0; i < N_POLVO; i++) {
+        a[i * 3] += Math.sin(t * 0.4 + i * 1.3) * 0.14 * dt;
+        a[i * 3 + 1] += this.polvoVel[i] * dt;
+        if (a[i * 3 + 1] > 13) a[i * 3 + 1] = 0.3;
+      }
+      this.polvoPos.needsUpdate = true;
+    }
+
+    /* ---- Plano medio: la tropa levanta los arcos con el héroe y suelta la andanada ---- */
+    const ofT = v.ofTiro || { x: 0, z: 0 };
+    for (let i = 0; i < this.tropa.length; i++) {
+      const s = this.tropa[i], r = s.r;
+      const k = r > 0 ? k1 : 1;                    /* los veteranos se recogen al empezar la partida */
+      if (k < 0.03) continue;
+      const desde = this.tDisparo - s.ret;
+      let alza, rec = 0, fase = 0;
+      if (this.cargando) alza = alzaG;
+      else if (desde < 0) alza = 1;
+      else {
+        alza = Math.max(0, 1 - desde / 0.5);
+        if (desde < 0.5) { rec = Math.sin(desde / 0.5 * Math.PI); fase = desde / 0.5 * 0.99; }
+      }
+      const x = s.x * (1 - 0.45 * e), z = s.z + e * 5.5;
+      const esc = (v.escR[r] || 1.2) * ESC_TROPA * k;
+      const y = (Math.sin(t * 2.2 + i * 1.3) + 1) * 0.012 + rec * 0.05;
+      _q.setFromEuler(_e.set(0.3 * alza, Math.sin(t * 0.9 + i) * 0.05, 0, 'YXZ'));
+      posar(v.hArq, fase, x, y, z, _q, esc * (1 - 0.05 * rec), esc * (1 + 0.1 * rec));
+      equipar(r === 1 ? v.eqVet : v.eqRec, x, y, z, _q, esc, ofT.x || 0, ofT.z || 0);
+      v.sombra(x, z, SOMBRA_T[r] * ESC_TROPA * k, this.cMia);
+      if (r === 1) { /* guiño en el casco dorado */
+        const d = Math.pow(Math.max(0, Math.sin(t * 1.7 + i * 2.3)), 14);
+        if (d > 0.05) D.poner(x, 1.38 * ESC_TROPA * k + 0.1, z + 0.2, 1.3 * d * k, t + i, C_ORO);
+      }
+    }
+    /* estandartes al viento */
+    for (let i = 0; i < ESTANDARTES.length; i++) {
+      if (k1 < 0.03) break;
+      const b = ESTANDARTES[i], esc = (v.escR[2] || 1) * 1.15 * k1;
+      _q.setFromEuler(_e.set(Math.sin(t * 1.7 + i) * 0.05, Math.sin(t * 1.1 + i * 2) * 0.35, Math.sin(t * 2.3 + i) * 0.04, 'YXZ'));
+      equipar(v.eqCamp, b[0] * (1 - 0.45 * e), 0, b[1] + e * 5.5, _q, esc, 0, 0);
+      v.sombra(b[0], b[1], 0.7 * k1, this.cMia);
+    }
+
+    /* ---- Fondo: la horda sale del portal como una corriente; la andanada la frena al frente ---- */
+    for (let n = 0; n < this.horda.length; n++) {
+      const m = this.horda[n];
+      if (ligera && n % 3 === 2) continue;
+      const i = v.iHorda[m.tipo] || v.iHorda[0];
+      if (!i) continue;
+      const h = i.lod || i.h;
+      const av = (m.base + t * 0.9) % H_LARGO;
+      const z = H_Z0 + av - e * 30;
+      if (z < Z_PORTAL - 1) continue;             /* aún tras la boca (o replegada) */
+      const kk = Math.min(entre((av - 0.6) / 2.5, 0, 1), entre((H_LARGO - av) / 2.5, 0, 1));
+      if (kk < 0.04) continue;
+      const bote = Math.abs(Math.sin(t * 5 + m.fase * 6.28));
+      const x = m.x + Math.sin(t * 1.6 + m.base * 0.4) * 0.12;
+      h.poner(x, i.y + bote * 0.12, z, 0, i.esc * m.talla * 1.2 * kk, t / (i.dur || 1) + (n % 2) * 0.5);
+      if (n % 2 === 0) v.sombra(x, z, 1.7 * kk, this.cEnemiga);
+    }
+    const bj = v.jefe;
+    if (bj && bj.objeto.visible) {
+      const zj = Z_PORTAL + 2.6 - e * 8, sj = (v.escJefe || 1) * 1.2;
+      bj.objeto.position.set(0, 0, zj);
+      bj.objeto.scale.setScalar(sj);
+      if (bj.gemas) bj.gemas.rotation.y = t * 0.9;
+      bj.mixer.update(dt);
+      v.sombra(0, zj, 5, this.cEnemiga);
+      if (e < 0.3) D.poner(0, bj.alto * sj * 1.14, zj + 0.4, 1.5 + 2 * Math.pow(Math.max(0, Math.sin(t * 2.2)), 8), t * 1.5, C_RUBI);
+    }
+
+    /* ---- Flechas luminosas: estelas y estrella en la punta (más pequeña cuanto más cerca del objetivo,
+       para que la del héroe no tape la pantalla antes de pasar) ---- */
+    this.estelas.actualizar(dt, cam, k1, this._alLlegar);
+    for (let r = 0; r < this.estelas.n; r++) {
+      const f = this.estelas.vuelos[r];
+      if (!f.activo || !f.enVuelo) continue;
+      const cerca = entre(f.cabeza.distanceTo(cam.position) / 6, 0.12, 1);
+      D.poner(f.cabeza.x, f.cabeza.y, f.cabeza.z, f.estrella * cerca * (0.85 + 0.3 * Math.sin(t * 30 + r)) * k1, t * 5 + r, f.grande ? C_ORO : C_HIELO);
+    }
+
+    /* ---- Cierre del fotograma (lo mismo que hace la vista en partida) ---- */
+    for (const h of v.hordas) h.acabar();
+    for (const h of v.hEsc) h.acabar();
+    for (const m of v.eqTodo) m.instanceMatrix.needsUpdate = true;
+    v.sombras.count = v.nSombras;
+    v.sombras.instanceMatrix.needsUpdate = true;
+    if (v.sombras.instanceColor) v.sombras.instanceColor.needsUpdate = true;
+    v.monedas.actualizar(dt, 0);
+    v.astillas.actualizar(dt, 0);
+    v.chispas.actualizar(dt, 0);
+    for (const c of v.capas) c.acabar(dt);
+    v.brillar(dt);
+    v.destellos.acabar();
+
+    if (E.entorno && E.escena.environmentRotation) {
+      E.giro = (E.giro + dt * 0.3) % (Math.PI * 2);
+      E.escena.environmentRotation.y = E.giro;
+    }
+    E.renderer.render(E.escena, cam);
+  }
+}

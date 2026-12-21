@@ -1,0 +1,134 @@
+/* ============ Carga de modelos y hordas instanciadas (VERIFICADO en navegador: no reescribir) ============
+   Los monstruos y héroes son mallas con esqueleto. Dibujar cientos con esqueleto propio no cabe en un móvil,
+   así que cada modelo se «cuece»: se posa en N cuadros de su animación y se guarda una geometría estática por
+   cuadro. Una horda se dibuja con un InstancedMesh por cuadro y cada unidad salta de cuadro según su fase.
+   Coste: N llamadas de dibujo por tipo de unidad, da igual cuántas unidades haya. */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const cargador = new GLTFLoader();
+const cacheGltf = new Map();
+export function cargarGltf(url) {
+  if (!cacheGltf.has(url)) cacheGltf.set(url, cargador.loadAsync(url));
+  return cacheGltf.get(url);
+}
+
+/* Atlas compartido por los 30 monstruos. flipY se queda en su valor por defecto (true): los UV vienen del FBX
+   original; con flipY=false cada monstruo muestrea otra zona del atlas y sale con colores equivocados. */
+let atlas = null;
+export function atlasMonstruos() {
+  if (!atlas) {
+    atlas = new THREE.TextureLoader().load('assets/monstruos/tex/Albedo.png');
+    atlas.colorSpace = THREE.SRGBColorSpace;
+  }
+  return atlas;
+}
+
+/* Nombre del clip de andar según el monstruo (no todos lo llaman igual). */
+const CLIPS_ANDAR = ['Walk', 'WalkFWD', 'WalkFront', 'walkFWDAngry', 'FlyFWD', 'FlyForward', 'Run', 'RunFWD', 'IdleBattle', 'IdleNormal'];
+export function clipDe(clips, preferidos) {
+  for (const n of preferidos) { const c = clips.find(a => a.name === n); if (c) return c; }
+  return clips[0] || null;
+}
+
+/* Cuece un GLB en `cuadros` geometrías estáticas. Devuelve {geos, material, alto, ancho, duracion}.
+   - clips: lista de nombres de clip por orden de preferencia (por defecto, andar).
+   - animUrl: GLB aparte con las animaciones (los héroes KayKit las traen en Rig_Medium_*.glb).
+   - material: si no se da, monstruo con el atlas compartido; los GLB con textura propia conservan la suya.
+   El modelo queda con los pies en y=0, centrado en x/z y a su tamaño real en metros (un Slime mide ~0,9). */
+export async function cocer(url, { clips = CLIPS_ANDAR, cuadros = 8, animUrl = null, material = null, giroY = 0 } = {}) {
+  const gltf = await cargarGltf(url);
+  const animaciones = animUrl ? (await cargarGltf(animUrl)).animations : gltf.animations;
+  const raiz = gltf.scene;
+  const mallas = [];
+  raiz.traverse(o => { if (o.isMesh) mallas.push(o); });
+  const mixer = new THREE.AnimationMixer(raiz);
+  const clip = clipDe(animaciones, clips);
+  if (clip) mixer.clipAction(clip).play();
+
+  if (!material) {
+    const propia = mallas[0].material && mallas[0].material.map;
+    material = new THREE.MeshLambertMaterial({ map: propia || atlasMonstruos() });
+  }
+
+  const v = new THREE.Vector3(), giro = new THREE.Matrix4().makeRotationY(giroY);
+  const geos = [];
+  let minY = Infinity, maxY = -Infinity, maxR = 0, cx = 0, cz = 0;
+  for (let f = 0; f < cuadros; f++) {
+    if (clip) mixer.setTime(clip.duration * f / cuadros);
+    raiz.updateMatrixWorld(true);
+    const pos = [], uv = [], idx = [];
+    let base = 0;
+    for (const m of mallas) {
+      if (m.isSkinnedMesh) m.skeleton.update();
+      const g = m.geometry, p = g.attributes.position, t = g.attributes.uv;
+      for (let i = 0; i < p.count; i++) {
+        if (m.isSkinnedMesh) m.getVertexPosition(i, v); else v.fromBufferAttribute(p, i);
+        v.applyMatrix4(m.matrixWorld).applyMatrix4(giro);
+        pos.push(v.x, v.y, v.z);
+        uv.push(t ? t.getX(i) : 0, t ? t.getY(i) : 0);
+      }
+      if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(base + g.index.getX(i));
+      else for (let i = 0; i < p.count; i++) idx.push(base + i);
+      base += p.count;
+    }
+    if (f === 0) { /* centro y suelo se fijan con el primer cuadro para que la animación no «patine» */
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (let i = 0; i < pos.length; i += 3) {
+        x0 = Math.min(x0, pos[i]); x1 = Math.max(x1, pos[i]); z0 = Math.min(z0, pos[i + 2]); z1 = Math.max(z1, pos[i + 2]);
+        minY = Math.min(minY, pos[i + 1]); maxY = Math.max(maxY, pos[i + 1]);
+      }
+      cx = (x0 + x1) / 2; cz = (z0 + z1) / 2; maxR = Math.max(x1 - x0, z1 - z0) / 2;
+    }
+    for (let i = 0; i < pos.length; i += 3) { pos[i] -= cx; pos[i + 1] -= minY; pos[i + 2] -= cz; }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    geos.push(geo);
+  }
+  mixer.stopAllAction();
+  return { geos, material, alto: maxY - minY, ancho: maxR * 2, duracion: clip ? clip.duration : 1 };
+}
+
+/* Horda instanciada: hasta `max` unidades del mismo modelo cocido.
+   Uso por fotograma:  h.empezar();  h.poner(x, y, z, giroY, escala, fase) por cada unidad;  h.acabar();
+   `fase` (0..1) es el punto de la animación: pasa (tiempo/duracion + desfase propio) % 1. */
+export class Horda {
+  constructor(cocido, max, escena) {
+    this.cocido = cocido; this.max = max; this.n = cocido.geos.length;
+    this.mallas = cocido.geos.map(g => {
+      const m = new THREE.InstancedMesh(g, cocido.material, max);
+      m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      escena.add(m); return m;
+    });
+    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3();
+    this._eje = new THREE.Vector3(0, 1, 0);
+  }
+  empezar() { for (const m of this.mallas) m.count = 0; }
+  poner(x, y, z, giroY, escala, fase) {
+    const m = this.mallas[Math.floor((((fase % 1) + 1) % 1) * this.n) % this.n];
+    if (m.count >= this.max) return;
+    this._q.setFromAxisAngle(this._eje, giroY);
+    this._m.compose(this._p.set(x, y, z), this._q, this._s.set(escala, escala, escala));
+    m.setMatrixAt(m.count++, this._m);
+  }
+  acabar() { for (const m of this.mallas) m.instanceMatrix.needsUpdate = true; }
+  quitar(escena) { for (const m of this.mallas) { escena.remove(m); m.dispose(); } }
+}
+
+/* Jefe: modelo con esqueleto y animaciones de verdad (hay pocos a la vez).
+   Devuelve {objeto, mixer, acciones:{nombreClip: AnimationAction}, alto}. El objeto mira a +z. */
+export async function cargarJefe(url) {
+  const gltf = await cargarGltf(url);
+  const objeto = gltf.scene;
+  const mat = new THREE.MeshLambertMaterial({ map: atlasMonstruos() });
+  objeto.traverse(o => { if (o.isMesh) { o.material = mat; o.frustumCulled = false; } });
+  const mixer = new THREE.AnimationMixer(objeto);
+  const acciones = {};
+  for (const c of gltf.animations) acciones[c.name] = mixer.clipAction(c);
+  objeto.updateMatrixWorld(true);
+  const caja = new THREE.Box3().setFromObject(objeto);
+  return { objeto, mixer, acciones, alto: caja.max.y - caja.min.y };
+}

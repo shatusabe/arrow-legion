@@ -1,0 +1,159 @@
+/* Sonido: los .mp3 de assets/sfx con AudioContext. Se activa con el primer toque, limita las voces
+   simultáneas y la frecuencia de cada efecto, y recuerda el silencio en localStorage.
+   tocar(nombre, tono, vol) permite mezclar el mismo archivo a otra altura y volumen (cada arco suena distinto).
+   Los sones de interfaz (ui) suenan también en el primer toque: si el .mp3 aún no ha cargado, sale un
+   «pic» sintetizado del mismo tono.
+   silenciar(si) tapa el sonido un rato (anuncios) sin tocar el silencio elegido por el jugador. */
+const CLAVE = 'alvicio-ultima-defensa-silencio';
+const MAX_VOCES = 12;
+
+/* Primero los que usa la interfaz, para que el menú suene cuanto antes. */
+const ARCHIVOS = [
+  'golpe-madera-1', 'golpe-madera-2', 'golpe-opaco-1', 'oro-coge-1', 'oro-punado-1', 'flecha-clava-1',
+  'flecha-silba-1', 'flecha-silba3-1', 'flecha-clava-2',
+  'golpe-roca-1', 'barril-explota-1', 'barril-explota-2',
+  'slime-muere-1', 'slime-muere-2', 'equipa-arma-1', 'muerte-propia-1', 'victoria-1', 'derrota-1',
+];
+
+/* de: archivos que se alternan; cada: segundos mínimos entre dos; fijo: importante (sin variar tono al azar, con voces de reserva).
+   ui: son de interfaz (puede encolarse aunque el contexto aún esté arrancando); sint: frecuencia del «pic» de reserva. */
+const SONES = {
+  flecha:    { de: ['flecha-silba-1', 'flecha-silba3-1'], vol: 0.16, cada: 0.14 },
+  rayo:      { de: ['flecha-silba3-1'], vol: 0.12, cada: 0.2 },
+  brillo:    { de: ['oro-coge-1'], vol: 0.08, cada: 0.26 },
+  clava:     { de: ['flecha-clava-1', 'flecha-clava-2'], vol: 0.2, cada: 0.085 },
+  especial:  { de: ['equipa-arma-1'], vol: 0.5, cada: 0.4 },
+  golpazo:   { de: ['golpe-roca-1', 'golpe-opaco-1'], vol: 0.55, cada: 0.2 },
+  ascenso:   { de: ['equipa-arma-1'], vol: 0.9, cada: 0.15, fijo: true },
+  fanfarria: { de: ['oro-punado-1'], vol: 0.6, cada: 0.15, fijo: true },
+  rompe:     { de: ['golpe-madera-2', 'golpe-roca-1'], vol: 0.8, cada: 0.2, fijo: true },
+  bonus:     { de: ['equipa-arma-1'], vol: 0.6, cada: 0.2, fijo: true },
+  baja:      { de: ['flecha-clava-1', 'slime-muere-1', 'flecha-clava-2', 'slime-muere-2'], vol: 0.4, cada: 0.07 },
+  moneda:    { de: ['oro-coge-1'], vol: 0.28, cada: 0.13 },
+  madera:    { de: ['golpe-madera-1', 'golpe-madera-2'], vol: 0.4, cada: 0.09 },
+  cofre:     { de: ['golpe-madera-2'], vol: 0.8, cada: 0.2, fijo: true },
+  punado:    { de: ['oro-punado-1'], vol: 0.7, cada: 0.2, fijo: true },
+  opaco:     { de: ['golpe-opaco-1'], vol: 0.6, cada: 0.15 },
+  roca:      { de: ['golpe-roca-1'], vol: 0.8, cada: 0.2, fijo: true },
+  barril:    { de: ['barril-explota-1', 'barril-explota-2'], vol: 0.9, cada: 0.15, fijo: true },
+  puerta:    { de: ['oro-coge-1'], vol: 0.5, cada: 0.08 },
+  arco:      { de: ['equipa-arma-1'], vol: 0.9, cada: 0.3, fijo: true },
+  muerte:    { de: ['muerte-propia-1'], vol: 0.5, cada: 0.16 },
+  victoria:  { de: ['victoria-1'], vol: 0.9, cada: 1, fijo: true },
+  derrota:   { de: ['derrota-1'], vol: 0.9, cada: 1, fijo: true },
+  /* Interfaz de juguete: aceptar, volver, comprar, bloqueado, pop, tintineo y golpe de medalla. */
+  clic:      { de: ['golpe-madera-1'], vol: 0.42, cada: 0.04, fijo: true, ui: true, sint: 700 },
+  volver:    { de: ['golpe-madera-2'], vol: 0.36, cada: 0.04, fijo: true, ui: true, sint: 440 },
+  compra:    { de: ['oro-punado-1'], vol: 0.7, cada: 0.04, fijo: true, ui: true, sint: 940 },
+  no:        { de: ['golpe-opaco-1'], vol: 0.32, cada: 0.08, fijo: true, ui: true, sint: 150 },
+  pop:       { de: ['flecha-clava-1'], vol: 0.3, cada: 0.03, fijo: true, ui: true, sint: 1040 },
+  tin:       { de: ['oro-coge-1'], vol: 0.3, cada: 0.045, fijo: true, ui: true, sint: 1320 },
+  medalla:   { de: ['golpe-madera-2'], vol: 0.75, cada: 0.1, fijo: true, ui: true, sint: 520 },
+};
+
+export class Sonido {
+  constructor() {
+    this.ctx = null; this.salida = null;
+    this.buf = new Map();
+    this.voces = 0;
+    this.ultimo = {}; this.turno = {};
+    this.mudo = false;
+    this.tapado = false;   /* silencio temporal (anuncio en curso): no se guarda */
+    try { this.mudo = localStorage.getItem(CLAVE) === '1'; } catch (e) { /* nada */ }
+  }
+
+  /* Engancha la activación al primer gesto del jugador (los navegadores no dejan sonar antes). */
+  instalar() {
+    const activar = () => this.activar();
+    for (const t of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(t, activar, { passive: true });
+  }
+
+  ganancia() { if (this.salida) this.salida.gain.value = (this.mudo || this.tapado) ? 0 : 1; }
+
+  activar() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try { this.ctx = new AC(); } catch (e) { return; }
+      this.salida = this.ctx.createGain();
+      this.ganancia();
+      this.salida.connect(this.ctx.destination);
+      this.cargar();
+    }
+    if (this.ctx.state === 'suspended') {
+      try { const p = this.ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* nada */ }
+    }
+  }
+
+  async cargar() {
+    for (const nombre of ARCHIVOS) {
+      try {
+        const r = await fetch('assets/sfx/' + nombre + '.mp3');
+        if (!r.ok) continue;
+        const datos = await r.arrayBuffer();
+        const b = await new Promise((bien, mal) => this.ctx.decodeAudioData(datos, bien, mal));
+        if (b) this.buf.set(nombre, b);
+      } catch (e) { /* un efecto que falta no para el juego */ }
+    }
+  }
+
+  /* «Pic» de juguete sintetizado: reserva de los sones de interfaz mientras cargan los .mp3. */
+  pitido(frec, vol) {
+    const ctx = this.ctx;
+    try {
+      const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+      const f = Math.min(4000, Math.max(60, frec));
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(f, t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(40, f * 0.6), t + 0.09);
+      g.gain.setValueAtTime(Math.min(0.25, Math.max(0.02, vol * 0.4)), t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+      o.connect(g); g.connect(this.salida);
+      this.voces++;
+      o.onended = () => { this.voces = Math.max(0, this.voces - 1); o.disconnect(); g.disconnect(); };
+      o.start(t);
+      o.stop(t + 0.11);
+    } catch (e) { /* nada */ }
+  }
+
+  /* tono multiplica la velocidad de reproducción (1 = original); vol multiplica el volumen del efecto. */
+  tocar(nombre, tono = 1, vol = 1) {
+    const s = SONES[nombre], ctx = this.ctx;
+    if (!s || this.mudo || this.tapado || !ctx) return;
+    if (ctx.state !== 'running' && !(s.ui && ctx.state === 'suspended')) return;
+    const ahora = ctx.currentTime, antes = this.ultimo[nombre];
+    if (antes !== undefined && ahora - antes < s.cada) return;
+    if (this.voces >= (s.fijo ? MAX_VOCES + 4 : MAX_VOCES)) return;
+    const i = this.turno[nombre] || 0;
+    this.turno[nombre] = i + 1;
+    const b = this.buf.get(s.de[i % s.de.length]);
+    if (!b) {
+      if (s.sint) { this.ultimo[nombre] = ahora; this.pitido(s.sint * (tono || 1), s.vol * vol); }
+      return;
+    }
+    this.ultimo[nombre] = ahora;
+    const fuente = ctx.createBufferSource(), g = ctx.createGain();
+    fuente.buffer = b;
+    const base = s.fijo ? 1 : 0.92 + Math.random() * 0.16;
+    fuente.playbackRate.value = Math.min(2.6, Math.max(0.4, base * (tono || 1)));
+    g.gain.value = s.vol * Math.min(1.6, Math.max(0, vol));
+    fuente.connect(g); g.connect(this.salida);
+    this.voces++;
+    fuente.onended = () => { this.voces = Math.max(0, this.voces - 1); fuente.disconnect(); g.disconnect(); };
+    fuente.start();
+  }
+
+  /* Cambia el silencio, lo guarda y devuelve el estado nuevo. */
+  alternar() {
+    this.mudo = !this.mudo;
+    this.ganancia();
+    try { localStorage.setItem(CLAVE, this.mudo ? '1' : '0'); } catch (e) { /* nada */ }
+    return this.mudo;
+  }
+
+  /* Silencio temporal (mientras se ve un anuncio). Al quitarlo, el sonido vuelve como estaba. */
+  silenciar(si) {
+    this.tapado = !!si;
+    this.ganancia();
+  }
+}

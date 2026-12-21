@@ -1,0 +1,188 @@
+/* Escena, cámara, luces y escenario FIJO del bioma con acabado de joyero:
+   - cielo en degradado (textura de fondo) y niebla del color del horizonte;
+   - suelo mate con dibujos simples y calzada de losas de cristal claro que reflejan el entorno;
+   - diorama: raíles, atrezzo y portal fundidos en tres mallas (esmalte, oro y gema; ver diorama.js);
+   - fondo oscuro de la boca del portal, que tapa las piezas que aún no han salido;
+   - UN envMap PMREM hecho por código y compartido, que gira despacio para que el reflejo se deslice.
+   VARIANTES de bioma: si `bioma.base` existe, el portal, el diorama y el motivo del suelo son los del
+   bioma base; la variante solo cambia colores y luz (cielo, cieloAlto, suelo, cristal, luz, sol, luzColor).
+   En total 7 llamadas de dibujo. Nada de esto se mueve durante la partida. */
+import * as THREE from 'three';
+import { texSuelo, texCalzada, texCielo } from './texturas.js';
+import { MEDIA_CALZADA } from './config.js';
+import { Z_PORTAL, Z_CERCA, BOCA_MEDIA, BOCA_ALTO, arteBioma, bocaPortal, construirJoyero, crearMaterialJuguete } from './diorama.js';
+import { joyas, crearEntorno, topePixeles } from './joyero.js';
+
+export { Z_PORTAL } from './diorama.js';
+
+const LARGO_CALZADA = Z_CERCA - Z_PORTAL + 1;
+const LARGO_SUELO = 160, ANCHO_SUELO = 90, LOSA_SUELO = 8;
+const GIRO_ENTORNO = 0.3;   /* rad/s */
+
+/* Fondo de la boca: oscuro arriba y con un resplandor abajo, del color del bioma. */
+function texBoca(oscuro, brillo) {
+  const c = document.createElement('canvas');
+  c.width = 32; c.height = 128;
+  const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 128);
+  gr.addColorStop(0, oscuro);
+  gr.addColorStop(0.45, oscuro);
+  gr.addColorStop(1, brillo);
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export class Escena {
+  constructor(lienzo, marco) {
+    this.marco = marco;
+    this.renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, topePixeles(joyas.calidad)));
+    this.escena = new THREE.Scene();
+    this.escena.background = new THREE.Color(0x9FD8F0);
+    this.escena.fog = new THREE.Fog(0x9FD8F0, 46, 98);
+    this.camara = new THREE.PerspectiveCamera(52, 9 / 16, 0.5, 220);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x8a7a5a, 1.6);
+    this.sol = new THREE.DirectionalLight(0xfff2d9, 2);
+    this.sol.position.set(-4, 8, 5);
+    this.escena.add(this.hemi, this.sol);
+
+    /* Entorno de reflejos compartido por todos los materiales de joyero. */
+    this.entorno = null;
+    this.giro = 0;
+    try {
+      this.entorno = crearEntorno(this.renderer);
+      this.escena.environment = this.entorno;
+      this.escena.environmentIntensity = 0.8;
+    } catch (err) { console.warn('sin entorno de reflejos', err); }
+
+    this.suelo = new THREE.Mesh(new THREE.PlaneGeometry(ANCHO_SUELO, LARGO_SUELO).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    this.suelo.position.set(0, -0.03, 25 - LARGO_SUELO / 2);
+    const zMedio = (Z_CERCA + Z_PORTAL - 1) / 2;
+    this.calzada = joyas.vestir(new THREE.Mesh(new THREE.PlaneGeometry(MEDIA_CALZADA * 2, LARGO_CALZADA).rotateX(-Math.PI / 2), joyas.mat('calzada')), 'calzada');
+    this.calzada.position.set(0, 0, zMedio);
+    this.escena.add(this.suelo, this.calzada);
+
+    /* Material de juguete: lo sigue usando el equipo de los soldados (vista.js). */
+    this.matJuguete = crearMaterialJuguete();
+    this.dioramas = [];
+    this.diorama = null;
+    this.cielo = null;
+    this.portal = null;
+    this.temblor = 0;
+    this.camX = 0;
+    this._v = new THREE.Vector3();
+    this.ancho = 1; this.alto = 1;
+    window.addEventListener('resize', () => this.ajustar());
+    this.ajustar();
+  }
+
+  ajustar() {
+    const w = this.marco.clientWidth, h = this.marco.clientHeight;
+    if (!w || !h) return;
+    this.ancho = w; this.alto = h;
+    this.renderer.setSize(w, h, false);
+    this.camara.aspect = w / h;
+    this.camara.updateProjectionMatrix();
+  }
+
+  /* Cambia la calidad: materiales (alta = físicos, ligera = estándar) y tope de pixelRatio. */
+  ponerCalidad(calidad) {
+    joyas.poner(calidad);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, topePixeles(joyas.calidad)));
+    this.ajustar();
+  }
+
+  /* Monta el escenario fijo del bioma. `nombre` es la clave del bioma; si es una variante
+     (bioma.base), arte, atrezzo y portal salen del bioma base y los colores, de la variante.
+     `atrezzo` se conserva en la firma por compatibilidad: el atrezzo se construye por código. */
+  ponerBioma(bioma, atrezzo, nombre) {
+    const base = bioma.base || nombre, arte = arteBioma(base);
+    if (this.cielo) this.cielo.dispose();
+    this.cielo = texCielo(bioma.cieloAlto !== undefined ? bioma.cieloAlto : arte.cieloAlto, bioma.cielo);
+    this.escena.background = this.cielo;
+    this.escena.fog.color.setHex(bioma.cielo);
+    this.hemi.intensity = bioma.luz;
+    this.hemi.color.setHex(bioma.luzColor !== undefined ? bioma.luzColor : 0xffffff);
+    this.sol.intensity = bioma.sol;
+    if (this.suelo.material.map) this.suelo.material.map.dispose();
+    if (this.calzada.material.map) this.calzada.material.map.dispose();
+    const ts = texSuelo(bioma.suelo[0], bioma.suelo[1], arte.motivo);
+    ts.repeat.set(ANCHO_SUELO / LOSA_SUELO, LARGO_SUELO / LOSA_SUELO);
+    const cr = bioma.cristal || arte.cristal || [bioma.calzada[0], bioma.calzada[1], bioma.linea];
+    const tc = texCalzada(cr[0], cr[1], cr[2]);
+    tc.repeat.set(1, LARGO_CALZADA / (MEDIA_CALZADA * 2));
+    this.suelo.material.map = ts; this.suelo.material.needsUpdate = true;
+    this.calzada.material.map = tc; this.calzada.material.needsUpdate = true;
+    this.ponerDiorama(base);
+    this.ponerPortal(base);
+  }
+
+  /* Raíles, atrezzo y fachada del portal: una malla por acabado (esmalte, oro y gema). */
+  ponerDiorama(nombre) {
+    for (const m of this.dioramas) {
+      this.escena.remove(m);
+      joyas.soltar(m);
+      m.geometry.dispose();
+    }
+    this.dioramas.length = 0;
+    this.diorama = null;
+    try {
+      const j = construirJoyero(nombre);
+      for (const [clave, geo] of [['esmalte', j.base], ['oro', j.oro], ['gema', j.gema]]) {
+        if (!geo) continue;
+        const m = joyas.vestir(new THREE.Mesh(geo, joyas.mat(clave)), clave);
+        m.frustumCulled = false;
+        m.matrixAutoUpdate = false;
+        this.escena.add(m);
+        this.dioramas.push(m);
+      }
+      this.diorama = this.dioramas[0] || null;
+    } catch (err) { console.warn('bioma sin diorama', err); }
+  }
+
+  quitarPortal() {
+    if (!this.portal) return;
+    this.escena.remove(this.portal);
+    this.portal.geometry.dispose();
+    if (this.portal.material.map) this.portal.material.map.dispose();
+    this.portal.material.dispose();
+    this.portal = null;
+  }
+
+  /* El fondo de la boca tapa lo que aún no ha salido; sin niebla para que se lea desde lejos. */
+  ponerPortal(nombre) {
+    this.quitarPortal();
+    const col = bocaPortal(nombre);
+    const boca = new THREE.Mesh(new THREE.PlaneGeometry(BOCA_MEDIA * 2 + 0.2, BOCA_ALTO + 0.3),
+      new THREE.MeshBasicMaterial({ map: texBoca(col[0], col[1]), fog: false }));
+    boca.position.set(0, (BOCA_ALTO + 0.3) / 2, Z_PORTAL - 0.9);
+    this.escena.add(boca);
+    this.portal = boca;
+  }
+
+  sacudir(fuerza) { this.temblor = Math.max(this.temblor, fuerza); }
+
+  /* Posición en píxeles (dentro del marco) de un punto del mundo, o null si queda detrás de la cámara. */
+  proyectar(x, y, z) {
+    const v = this._v.set(x, y, z).project(this.camara);
+    if (v.z > 1 || v.z < -1) return null;
+    return { x: (v.x * 0.5 + 0.5) * this.ancho, y: (-v.y * 0.5 + 0.5) * this.alto };
+  }
+
+  /* Cámara fija (solo acompaña un poco al escuadrón de lado): el portal queda justo bajo el HUD y el
+     escuadrón abajo, en su sitio. El entorno gira despacio: el reflejo se desliza por las joyas. */
+  dibujar(dt, xEscuadron) {
+    this.camX += (xEscuadron * 0.3 - this.camX) * Math.min(1, dt * 5);
+    this.temblor = Math.max(0, this.temblor - dt * 1.8);
+    const t = this.temblor * this.temblor;
+    const sx = (Math.random() - 0.5) * t * 1.6, sy = (Math.random() - 0.5) * t * 1.6;
+    this.camara.position.set(this.camX + sx, 11.5 + sy, 14.5);
+    this.camara.lookAt(this.camX * 0.6 + sx, sy, -11.8);
+    if (this.entorno && this.escena.environmentRotation) {
+      this.giro = (this.giro + dt * GIRO_ENTORNO) % (Math.PI * 2);
+      this.escena.environmentRotation.y = this.giro;
+    }
+    this.renderer.render(this.escena, this.camara);
+  }
+}

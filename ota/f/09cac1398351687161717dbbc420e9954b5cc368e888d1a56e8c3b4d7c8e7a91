@@ -1,0 +1,297 @@
+/* Monstruos de horda, élites, minijefe (capitán de mitad de nivel) y jefe: nacimiento, movimiento,
+   contacto con el escuadrón y daño recibido.
+   Reglas de novedad (reglas.js) que viven aquí: hordas que CORREN (m.regla, m.corre), CORAZA
+   (m.coraza: la aplica proyectiles.js), ZIGZAG (m.zdx, m.zt0), slimes que SE PARTEN (m.etapa, m.gordo)
+   y el jefe por FASES (j.fase, j.retira, j.pide). */
+import { VEL_AVANCE, VEL_MONSTRUO, CARRILES, Z_NACE, MAX_MONSTRUOS, COLUMNAS_HORDA, SEP_COLUMNA, PASO_FILA, limitar } from './config.js';
+import { ARCOS } from './arcos.js';
+import { radioEscuadron, perderArqueros, rozar } from './escuadron.js';
+import { REGLAS, zigzag } from './reglas.js';
+
+const VEL_JEFE = 2.0;
+const RESERVA_ELITES = 8;   /* hueco del tope de instancias que se deja de margen */
+const VAIVEN = 0.1;         /* amplitud del vaivén lateral de la masa, en metros */
+const ANCHO_BLOQUE = SEP_COLUMNA * (COLUMNAS_HORDA - 1); /* de la primera columna a la última */
+export const T_COFRE_JEFE = 0.75;  /* lo que tarda en abrirse solo el cofre que deja el minijefe */
+
+/* Bloque apretado que llena el carril. Cada monstruo lleva `peso` = fracción de «monstruo de los de antes»:
+   su daño de contacto (fracción de arquero) y su oro (fracción de moneda).
+   p.regla: 'corren' | 'coraza' | 'zigzag' (este con p.vecino = carril al que se cambia). */
+export function nacerHorda(sim, p) {
+  const cx = CARRILES[p.carril], z0 = Z_NACE - (p.atras || 0), g = sim.grupos++;
+  let vivos = 0;
+  for (const m of sim.monstruos) if (m.vivo && !m.elite) vivos++;
+  /* Si no cabe entera en el tope de instancias nacen menos, pero más gordos: los totales no cambian. */
+  const libres = MAX_MONSTRUOS - RESERVA_ELITES - vivos;
+  const n = Math.max(1, Math.min(p.n, libres), Math.min(p.n, 20));
+  const f = p.n / n, vida = p.vida * f, peso = (p.peso || 1) * f;
+  const filas = Math.max(1, Math.min(p.filas || Math.ceil(p.n / COLUMNAS_HORDA), n));
+  const cols = Math.ceil(n / filas);
+  const usadas = Math.ceil(n / cols);
+  const sep = cols > 1 ? Math.min(SEP_COLUMNA, ANCHO_BLOQUE / (cols - 1)) : SEP_COLUMNA;
+  const pasoZ = usadas > 1 ? PASO_FILA * (filas - 1) / (usadas - 1) : PASO_FILA;
+  const apreton = limitar(Math.sqrt(COLUMNAS_HORDA / cols), 0.75, 1); /* solo aspecto */
+  const onda = sim.azar() * 6.28;
+  const regla = p.regla || null;
+  const zdx = regla === 'zigzag' ? CARRILES[limitar(p.vecino === undefined ? 1 : p.vecino, 0, 2)] - cx : 0;
+  const zt0 = sim.t + REGLAS.zigzag.espera;
+  for (let k = 0; k < n; k++) {
+    const fila = Math.floor(k / cols), col = k % cols;
+    const enFila = Math.min(cols, n - fila * cols);
+    const ox = (col - (enFila - 1) / 2) * sep + (fila % 2 ? 0.25 : -0.25) * sep + (sim.azar() - 0.5) * 0.1;
+    sim.monstruos.push({
+      clase: 'm', elite: false, vivo: true, g, modelo: p.modelo, cx, ox, x: cx + ox,
+      z: z0 - fila * pasoZ - sim.azar() * 0.12,
+      vida, vidaMax: vida, unidad: vida / peso, peso, mx: 0.45, mz: 0.45, fase: sim.azar(),
+      golpe: peso, enfr: 0, oro: peso, vaiven: onda + fila * 0.45, talla: (0.9 + sim.azar() * 0.25) * apreton,
+      regla, coraza: regla === 'coraza', zdx, zt0,
+    });
+  }
+}
+
+/* Slime de la familia de un gordo: etapa 2 = grande, 1 = mediano, 0 = pequeño. `gordo` y `pesoG` son
+   la vida y el peso de toda la familia; cada unidad lleva la parte que dice REGLAS.parte.vida. */
+function slime(sim, g, modelo, cx, ox, x, z, etapa, gordo, pesoG, f, sal) {
+  const P = REGLAS.parte, vida = gordo * P.vida[etapa] * f, peso = pesoG * P.vida[etapa] * f, talla = P.talla[etapa];
+  sim.monstruos.push({
+    clase: 'm', elite: false, vivo: true, g, modelo, cx, ox, x, z,
+    vida, vidaMax: vida, unidad: vida / peso, peso, mx: 0.4 * talla, mz: 0.4 * talla, fase: sim.azar(),
+    golpe: peso, enfr: 0, oro: peso, vaiven: sim.azar() * 6.28, talla,
+    regla: null, coraza: false, zdx: 0, zt0: 0, sal, etapa, gordo, pesoG, resto: gordo * P.resto[etapa],
+  });
+}
+
+/* Slimes gordos (p.n grandes en fila): al morir se parten. p.vida y p.peso son los de cada familia. */
+export function nacerGordo(sim, p) {
+  const cx = CARRILES[p.carril], g = sim.grupos++;
+  for (let k = 0; k < p.n; k++) {
+    const ox = p.n > 1 ? (k % 2 ? 0.45 : -0.45) : 0;
+    slime(sim, g, p.modelo, cx, ox, cx + ox, Z_NACE - k * 1.7, 2, p.vida, p.peso, 1, 0);
+  }
+}
+
+/* Un slime de etapa > 0 muere: salen sus hijos disparados a los lados (m.sal los abre poco a poco).
+   Si no caben en el tope de instancias salen menos, pero más gordos: los totales no cambian. */
+function partir(sim, m) {
+  const P = REGLAS.parte, k = m.etapa - 1, quiero = P.hijos[m.etapa];
+  let vivos = 0;
+  for (const o of sim.monstruos) if (o.vivo) vivos++;
+  const n = Math.max(1, Math.min(quiero, MAX_MONSTRUOS - RESERVA_ELITES - vivos));
+  const cx = limitar(m.x, -2.7, 2.7);
+  for (let i = 0; i < n; i++) {
+    const ox = (i % 2 ? 1 : -1) * (0.45 + 0.3 * Math.floor(i / 2)) * (k ? 1.6 : 1);
+    slime(sim, m.g, m.modelo, cx, ox, m.x, m.z - 0.2 - sim.azar() * 0.5, k, m.gordo, m.pesoG, quiero / n, 1);
+  }
+  sim.eventos.push({ t: 'parte', x: m.x, z: m.z, etapa: m.etapa });
+}
+
+/* Grupito del calentamiento: pocos monstruos muy flojos que salen del portal (p.z, detrás de la boca)
+   y no hacen daño (golpe 0). No consume sim.azar. */
+export function nacerGrupito(sim, p) {
+  const cx = CARRILES[p.carril], g = sim.grupos++;
+  for (let k = 0; k < p.n; k++) {
+    const fila = Math.floor(k / 3), col = k % 3;
+    const s = Math.sin((k * 7.3 + p.carril * 3.1 + 1) * 127.1) * 43758.5453, r = s - Math.floor(s);
+    const ox = (col - 1) * 0.42 + (fila % 2 ? 0.12 : -0.12);
+    sim.monstruos.push({
+      clase: 'm', elite: false, vivo: true, g, modelo: p.modelo, cx, ox, x: cx + ox,
+      z: p.z - fila * 0.6,
+      vida: p.vida, vidaMax: p.vida, unidad: p.vida, peso: p.oro, mx: 0.45, mz: 0.45, fase: r,
+      golpe: 0, enfr: 0, oro: p.oro, vaiven: fila * 0.45, talla: 0.85 + r * 0.15, cal: true,
+    });
+  }
+}
+
+export function nacerElite(sim, p) {
+  sim.monstruos.push({
+    clase: 'm', elite: true, vivo: true, g: sim.grupos++, modelo: p.modelo, cx: CARRILES[p.carril], ox: 0, x: CARRILES[p.carril],
+    z: Z_NACE - (p.atras || 0), vida: p.vida, vidaMax: p.vida, unidad: p.vida, peso: 1, mx: 0.8, mz: 0.8, fase: sim.azar(),
+    golpe: p.golpe || 3, enfr: 0.3, oro: 5, vaiven: 0, talla: 1,
+  });
+}
+
+export function actualizarMonstruos(sim, dt) {
+  const e = sim.esc, vz = (VEL_AVANCE + VEL_MONSTRUO) * dt, C = REGLAS.corren;
+  for (const m of sim.monstruos) {
+    if (!m.vivo) continue;
+    const r = radioEscuadron(e), dx = e.x - m.x, d2 = dx * dx + m.z * m.z;
+    if (m.elite) {
+      const para = r + 0.9;
+      if (d2 < para * para) { /* se planta delante y pega hasta que lo tumben */
+        m.enfr -= dt;
+        if (m.enfr <= 0) {
+          m.enfr = 0.9;
+          sim.eventos.push({ t: 'zarpazo', x: m.x, z: m.z });
+          perderArqueros(sim, m.golpe, m.x, m.z);
+          if (sim.fase !== 'jugando') return;
+        }
+        continue;
+      }
+    } else if (d2 < (r + 0.25) * (r + 0.25)) { /* se estrella contra el escuadrón: muere y muerde su fracción de arquero */
+      m.vivo = false;
+      sim.eventos.push({ t: 'baja', x: m.x, z: m.z, modelo: m.modelo, elite: false, choque: true, oro: 0 });
+      rozar(sim, m.golpe, m.x, m.z);
+      if (sim.fase !== 'jugando') return;
+      continue;
+    }
+    let v = vz;
+    if (m.regla === 'corren' && m.z > C.z) { /* hacia la mitad de la calzada, la horda echa a correr */
+      v *= C.factor;
+      if (!m.corre) {
+        m.corre = true;
+        if (!sim.gCorre[m.g]) { sim.gCorre[m.g] = true; sim.eventos.push({ t: 'corren', x: m.cx, z: m.z }); }
+      }
+    }
+    if (m.sal > 0) m.sal = Math.max(0, m.sal - dt * 2.5);
+    if (m.z > -9) { /* a la altura del escuadrón giran y van a por él */
+      const lat = (m.z > -1.5 ? 4.5 : 3) * dt;
+      m.x += limitar(e.x + m.ox * 0.7 - m.x, -lat, lat);
+    } else if (!m.elite) { /* la masa baja ondulando como un solo cuerpo (y en zigzag, si es su regla) */
+      m.x = m.cx + (m.zdx ? m.zdx * zigzag(sim.t - m.zt0) : 0) + m.ox * (1 - (m.sal || 0)) + Math.sin(sim.t * 1.6 + m.vaiven) * VAIVEN;
+    }
+    m.z = Math.min(m.z + v, 0);
+  }
+}
+
+export function herirMonstruo(sim, m, cantidad) {
+  if (!m.vivo) return;
+  m.vida -= cantidad;
+  if (m.vida > 1e-6) return;
+  m.vivo = false;
+  sim.bajas++;
+  sim.oro += m.oro * sim.esc.oroMult;
+  sim.eventos.push({ t: 'baja', x: m.x, z: m.z, modelo: m.modelo, elite: m.elite, choque: false, oro: m.oro, cal: !!m.cal });
+  if (m.etapa > 0) partir(sim, m);
+}
+
+/* ---------- Minijefe ----------
+   Baja por su carril a la velocidad de una horda. Al llegar al escuadrón se planta, lo sigue de lado
+   y golpea cada 1,5 s (un % de arqueros) hasta que muere. La pista no se para mientras tanto.
+   Al morir deja un cofre de jefe que se abre solo (T_COFRE_JEFE) y da el premio. */
+export function nacerMinijefe(sim, p) {
+  const k = sim.minijefe;
+  if (k && k.vivo) { k.vida += p.vida; k.vidaMax += p.vida; return; } /* el anterior sigue en pie: se refuerza */
+  sim.minijefe = {
+    clase: 'k', vivo: true, carril: p.carril, x: CARRILES[p.carril], z: Z_NACE, vida: p.vida, vidaMax: p.vida,
+    mx: 1.1, mz: 0.9, enfr: 1.0, golpeado: 0, plantado: false, modelo: p.modelo, nombre: p.nombre,
+    golpeMin: p.golpeMin, frac: p.frac, oro: p.oro,
+  };
+  sim.eventos.push({ t: 'minijefe', carril: p.carril, nombre: p.nombre });
+}
+
+function abrirCofreJefe(sim, c) {
+  const e = sim.esc;
+  let texto, arco = null, tropas = 0;
+  if (e.arco < ARCOS.length - 1) { /* 1) el siguiente arco (mismo evento que el de un cofre: revelado 3D) */
+    e.arco++;
+    arco = e.arco;
+    texto = ARCOS[e.arco].nombre;
+    sim.eventos.push({ t: 'arco', arco });
+  } else {                         /* 2) ya lleva el mejor: +35 % de arqueros (mínimo 5) */
+    tropas = Math.max(5, Math.round(e.tropas * 0.35));
+    e.tropas += tropas;
+    texto = '+' + tropas + ' arqueros';
+  }
+  const oro = c.oro * e.oroMult;   /* 3) y siempre, lluvia de oro */
+  sim.oro += oro;
+  sim.eventos.push({ t: 'cofreJefe', x: c.x, z: c.z, texto, arco, tropas, oro });
+}
+
+export function actualizarMinijefe(sim, dt) {
+  const c = sim.cofreJefe;
+  if (c) {
+    c.z = Math.min(c.z + VEL_AVANCE * dt, -1.2);
+    c.t -= dt;
+    if (c.t <= 0) { sim.cofreJefe = null; abrirCofreJefe(sim, c); }
+  }
+  const k = sim.minijefe;
+  if (!k || !k.vivo) return;
+  const e = sim.esc, r = radioEscuadron(e), para = r + 1.3, lat = 2.5 * dt;
+  k.golpeado = Math.max(0, k.golpeado - dt);
+  if (-k.z > para + 0.01) {
+    k.z = Math.min(k.z + (VEL_AVANCE + VEL_MONSTRUO) * dt, -para);
+    if (k.z > -9) k.x += limitar(e.x - k.x, -lat, lat);
+    return;
+  }
+  k.plantado = true;
+  k.z = -para;
+  k.x += limitar(e.x - k.x, -lat, lat);
+  k.enfr -= dt;
+  if (k.enfr > 0) return;
+  if (Math.abs(e.x - k.x) < r + 1.6) {
+    k.enfr = 1.5;
+    sim.eventos.push({ t: 'minijefeGolpe', x: k.x, z: k.z });
+    perderArqueros(sim, Math.max(k.golpeMin, Math.ceil(e.tropas * k.frac)), e.x, -1);
+  } else k.enfr = 0.3; /* el escuadrón se ha apartado: falla y lo vuelve a intentar enseguida */
+}
+
+export function herirMinijefe(sim, cantidad) {
+  const k = sim.minijefe;
+  if (!k || !k.vivo) return;
+  k.vida -= cantidad;
+  k.golpeado = 0.12;
+  if (k.vida > 1e-6) return;
+  k.vida = 0;
+  k.vivo = false;
+  sim.bajas++;
+  sim.cofreJefe = { x: k.x, z: Math.min(k.z, -1.2), t: T_COFRE_JEFE, oro: k.oro };
+  sim.eventos.push({ t: 'minijefeMuere', x: k.x, z: k.z, nombre: k.nombre });
+}
+
+/* ---------- Jefe ----------
+   Con plan.jefe.fases (jefe final): al bajar de cada corte de vida ruge y se retira al portal
+   (j.retira: no recibe flechas); al llegar pide la oleada (j.pide: la saca simulacion.js) y vuelve. */
+export function nacerJefe(sim) {
+  const d = sim.plan.jefe;
+  sim.jefe = { clase: 'j', vivo: true, x: 0, z: -32, vida: d.vida, vidaMax: d.vida, mx: 1.4, mz: 0.9, enfr: 1.0, golpeado: 0, fase: 0, retira: false, pide: false };
+  sim.eventos.push({ t: 'jefe' });
+}
+
+export function actualizarJefe(sim, dt) {
+  const j = sim.jefe;
+  if (!j || !j.vivo) return;
+  const e = sim.esc, d = sim.plan.jefe, m = 1.2 * dt;
+  j.x += limitar(e.x - j.x, -m, m);
+  j.golpeado = Math.max(0, j.golpeado - dt);
+  if (j.retira) {
+    const F = REGLAS.fases;
+    j.z -= F.vel * dt;
+    if (j.z <= F.retiro) { j.z = F.retiro; j.retira = false; j.pide = true; }
+    return;
+  }
+  if (-j.z > radioEscuadron(e) + 1.8) { j.z += VEL_JEFE * dt; return; }
+  j.enfr -= dt;
+  if (j.enfr <= 0) {
+    j.enfr = 1.5;
+    sim.eventos.push({ t: 'jefeGolpe' });
+    perderArqueros(sim, Math.max(d.golpeMin, Math.ceil(e.tropas * d.frac)), e.x, -1);
+  }
+}
+
+export function herirJefe(sim, cantidad) {
+  const j = sim.jefe;
+  if (!j || !j.vivo || j.retira) return;
+  j.vida -= cantidad;
+  j.golpeado = 0.12;
+  const fs = sim.plan.jefe.fases;
+  if (fs && j.fase < fs.cortes.length && j.vida <= j.vidaMax * fs.cortes[j.fase]) { /* cambio de fase */
+    j.vida = j.vidaMax * fs.cortes[j.fase];
+    j.fase++;
+    j.retira = true;
+    j.enfr = 1.5;
+    sim.eventos.push({ t: 'jefeFase', fase: j.fase, x: j.x, z: j.z });
+    return;
+  }
+  if (j.vida > 1e-6) return;
+  j.vida = 0;
+  j.vivo = false;
+  sim.oro += sim.plan.jefe.oro * sim.esc.oroMult;
+  sim.fase = 'victoria';
+  if (sim.minijefe) sim.minijefe.vivo = false;
+  sim.cofreJefe = null;
+  for (const m of sim.monstruos) if (m.vivo) {
+    m.vivo = false;
+    sim.eventos.push({ t: 'baja', x: m.x, z: m.z, modelo: m.modelo, elite: m.elite, choque: false, oro: m.oro });
+  }
+  sim.eventos.push({ t: 'victoria' });
+}

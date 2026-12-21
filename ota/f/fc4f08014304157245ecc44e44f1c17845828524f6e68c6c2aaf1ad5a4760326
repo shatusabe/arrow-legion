@@ -1,0 +1,39 @@
+/* Rejilla espacial para las colisiones flecha-objetivo. Cada objetivo se mete en todas las celdas que
+   toca (con margen), así que una flecha solo tiene que mirar la celda en la que está. */
+export class Rejilla {
+  constructor(x0 = -6, x1 = 6, z0 = -34, z1 = 6, celda = 1) {
+    this.x0 = x0; this.z0 = z0; this.inv = 1 / celda;
+    this.nx = Math.ceil((x1 - x0) / celda);
+    this.nz = Math.ceil((z1 - z0) / celda);
+    this.celdas = [];
+    for (let i = 0; i < this.nx * this.nz; i++) this.celdas.push([]);
+    this.usadas = [];
+  }
+
+  limpiar() {
+    for (let i = 0; i < this.usadas.length; i++) this.celdas[this.usadas[i]].length = 0;
+    this.usadas.length = 0;
+  }
+
+  /* o necesita {x, z}; mx y mz son los medios lados de su caja de impacto. */
+  meter(o, mx, mz) {
+    let i0 = Math.floor((o.x - mx - this.x0) * this.inv), i1 = Math.floor((o.x + mx - this.x0) * this.inv);
+    let j0 = Math.floor((o.z - mz - this.z0) * this.inv), j1 = Math.floor((o.z + mz - this.z0) * this.inv);
+    if (i1 < 0 || j1 < 0 || i0 >= this.nx || j0 >= this.nz) return;
+    if (i0 < 0) i0 = 0;
+    if (j0 < 0) j0 = 0;
+    if (i1 >= this.nx) i1 = this.nx - 1;
+    if (j1 >= this.nz) j1 = this.nz - 1;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const k = j * this.nx + i, c = this.celdas[k];
+      if (c.length === 0) this.usadas.push(k);
+      c.push(o);
+    }
+  }
+
+  en(x, z) {
+    const i = Math.floor((x - this.x0) * this.inv), j = Math.floor((z - this.z0) * this.inv);
+    if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) return null;
+    return this.celdas[j * this.nx + i];
+  }
+}

@@ -1,0 +1,49 @@
+/* Efectos de «seguir» (volver tras la derrota), con los recursos de la vista (no toca vista.js):
+   - ondaRevivir(): onda de choque turquesa que sale del escuadrón, columna de luz, estrellas y temblor;
+   - parpadeo(): mientras dura la invulnerabilidad (sim.inmune), el escuadrón parpadea y lo rodea un
+     corro de destellos. Se llama después de extras.despues() y antes de pintar el fotograma. */
+import * as THREE from 'three';
+import { radioEscuadron } from './escuadron.js';
+
+const C_ESCUDO = new THREE.Color(0x9FF6FF);
+const rnd = a => (Math.random() - 0.5) * 2 * a;
+
+export function ondaRevivir(vista, radio = 12) {
+  const v = vista, x = v.xd, d = radio * 2;
+  v.suelo.soltar(x, 0.06, 0, 1, 1, 1, d, 1, d, 0.55, 0x14BFC0, 0.95);
+  v.suelo.soltar(x, 0.07, 0, 0.6, 1, 0.6, d * 0.7, 1, d * 0.7, 0.7, 0xFFF8E7, 0.9);
+  v.suelo.soltar(x, 0.08, 0, 0.4, 1, 0.4, d * 0.42, 1, d * 0.42, 0.85, 0x7FF3F0, 0.9);
+  v.columnas.soltar(x, 0, 0, 2.8, 6, 2.8, 0.4, 10, 0.4, 0.7, 0x7FF3F0, 0.9);
+  for (let k = 0; k < 10; k++) {
+    const an = k / 10 * 6.283;
+    v.estrella(x + Math.cos(an) * 2.4, 1.4 + Math.sin(an) * 1.1, 0.2, 1.1, 0.5 + Math.random() * 0.2, k % 2 ? 0x7FF3F0 : 0xFFF8E7, 1.6);
+  }
+  for (let k = 0; k < 24; k++) {
+    v.chispas.soltar(x + rnd(0.6), 0.6 + Math.random(), rnd(0.5), rnd(7), 3 + Math.random() * 5, -2 - Math.random() * 6, 0.7, 0.15, k % 3 ? 0x7FF3F0 : 0xFFF8E7);
+  }
+  for (let k = 0; k < 6; k++) v.nube(x + rnd(3), 0.5 + Math.random(), -1.5 - Math.random() * 4, 2 + Math.random(), 0.4, k % 2 ? 0x7FF3F0 : 0xFFF8E7, 0.8);
+  v.flash(x, 1.6, 0.5, 8, 0.5, 0xDFF6FF);
+  v.hud.destello('#7FF3F0');
+  v.hud.anunciar('¡De vuelta!', '#14BFC0', 'Segunda oportunidad');
+  v.esc.sacudir(0.75);
+  v.zum = Math.max(v.zum, 0.7);
+  v.sonar('ascenso', 0.8);
+  v.sonar('fanfarria', 1.1);
+  v.sonar('barril', 1.5, 0.6);
+}
+
+export function parpadeo(sim, vista, extras) {
+  if (!sim || !(sim.inmune > 0) || sim.fase !== 'jugando') return;
+  const v = vista, t = v.t, D = v.destellos;
+  const r = radioEscuadron(sim.esc) + 0.7, f = Math.min(1, sim.inmune / 0.4);
+  for (let k = 0; k < 6; k++) {
+    const an = k / 6 * 6.283 + t * 3;
+    D.poner(v.xd + Math.cos(an) * r, 0.9 + 0.3 * Math.sin(an * 2 + t), Math.sin(an) * r * 0.7, 1.4 * f, t * 2 + k, C_ESCUDO);
+  }
+  D.acabar();
+  if (Math.floor(sim.inmune * 9) % 2 === 1) { /* fotograma «apagado»: no se dibuja el escuadrón ni su equipo */
+    for (const h of v.hEsc) for (const m of h.mallas) m.count = 0;
+    for (const m of v.eqTodo) m.count = 0;
+    if (extras && extras.arcos) extras.arcos.count = 0;
+  }
+}

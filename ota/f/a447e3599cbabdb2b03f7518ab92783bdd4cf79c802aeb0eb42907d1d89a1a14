@@ -1,0 +1,74 @@
+/* Carga y «cocción» de los modelos de un nivel, con progreso y caché entre partidas.
+   El atrezzo del bioma ya no se carga de GLB: lo construye diorama.js por código (res.atrezzo queda vacío). */
+import * as THREE from 'three';
+import { cocer, cargarJefe } from './modelos.js';
+
+const cocidos = new Map();
+const jefes = new Map();
+const ARQUERO = 'assets/atrezzo/character-archer.glb';
+const HEROE = 'assets/heroes/Ranger.glb';
+/* Animación del campeón: se prueba cada GLB por orden; dentro de cada uno, el primer clip que exista
+   (si ninguno coincide, cocer() usa el primero del archivo). */
+const ANIM_HEROE = [
+  ['assets/heroes/Rig_Medium_CombatRanged.glb',
+    ['Ranged_Bow_Draw', 'Ranged_Bow_Release', 'Ranged_Bow_Aiming_Idle', 'Ranged_Bow_Idle', 'Ranged_2H_Shooting', 'Ranged_1H_Shooting', 'Ranged_2H_Aiming']],
+  ['assets/heroes/Rig_Medium_MovementBasic.glb', ['Idle_A', 'Walking_A', 'Running_A']],
+];
+
+async function cocido(clave, url, opciones) {
+  if (!cocidos.has(clave)) cocidos.set(clave, await cocer(url, opciones));
+  return cocidos.get(clave);
+}
+const respiro = () => new Promise(r => setTimeout(r, 0));
+
+/* Devuelve {arquero, paso, festejo, campeon, horda:[..], elite:[..], jefe, atrezzo:[]}.
+   arquero = postura de tiro (el escuadrón está plantado en su sitio); paso = carrera, solo para
+   desplazarse de lado y para el arquero que huye; festejo = celebración; campeon = el héroe de los
+   rangos altos (null si no se pudo cargar: la vista usa entonces el arquero, más grande). */
+export async function cargarRecursos(nivel, bioma, alProgreso) {
+  const res = { arquero: null, paso: null, festejo: null, campeon: null, horda: [], elite: [], jefe: null, atrezzo: [] };
+  const tareas = [];
+
+  tareas.push(['Arqueros', async () => {
+    res.paso = await cocido('arq-paso', ARQUERO, { clips: ['sprint', 'walk'], giroY: Math.PI });
+  }]);
+  tareas.push(['Arqueros', async () => {
+    try { res.arquero = await cocido('arq-tiro', ARQUERO, { clips: ['holding-both-shoot', 'holding-right-shoot', 'idle'], cuadros: 6, giroY: Math.PI }); }
+    catch (e) { console.warn('postura de tiro no disponible', e); res.arquero = res.paso; }
+  }]);
+  tareas.push(['Arqueros', async () => {
+    try { res.festejo = await cocido('festejo', ARQUERO, { clips: ['emote-yes', 'idle'], cuadros: 6, giroY: Math.PI }); }
+    catch (e) { console.warn('festejo no disponible', e); res.festejo = res.arquero; }
+  }]);
+  tareas.push(['Campeón', async () => {
+    for (const [animUrl, clips] of ANIM_HEROE) {
+      if (res.campeon) break;
+      try { res.campeon = await cocido('campeon', HEROE, { animUrl, clips, cuadros: 6, giroY: Math.PI }); }
+      catch (e) { console.warn('campeón: no vale ' + animUrl, e); }
+    }
+  }]);
+  nivel.horda.forEach((nombre, i) => tareas.push([nombre, async () => {
+    res.horda[i] = await cocido('m:' + nombre, `assets/monstruos/${nombre}.s.glb`, {});
+  }]));
+  nivel.elite.forEach((nombre, i) => tareas.push([nombre, async () => {
+    res.elite[i] = await cocido('m:' + nombre, `assets/monstruos/${nombre}.s.glb`, { cuadros: 6 });
+  }]));
+  tareas.push([nivel.jefeNombre, async () => {
+    if (!jefes.has(nivel.jefe)) {
+      const j = await cargarJefe(`assets/monstruos/${nivel.jefe}.s.glb`);
+      const caja = new THREE.Box3().setFromObject(j.objeto);
+      j.ancho = Math.max(caja.max.x - caja.min.x, caja.max.z - caja.min.z, 0.5);
+      jefes.set(nivel.jefe, j);
+    }
+    res.jefe = jefes.get(nivel.jefe);
+  }]);
+
+  for (let i = 0; i < tareas.length; i++) {
+    alProgreso(i / tareas.length, tareas[i][0]);
+    await respiro();
+    await tareas[i][1]();
+  }
+  alProgreso(1, '¡Listo!');
+  await respiro();
+  return res;
+}
